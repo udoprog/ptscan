@@ -1,6 +1,6 @@
 //! The SQLite store behind the server.
 //!
-//! Every query is a statement of [`Read`] or [`Write`]. Settings live in
+//! Every query is a statement of `Read` or `Write`. Settings live in
 //! key/value tables whose values are a small versioned JSON envelope (see
 //! [`Setting`]), so a new setting needs no migration.
 

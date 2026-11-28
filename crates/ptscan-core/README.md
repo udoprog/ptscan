@@ -26,9 +26,9 @@ The web UI that drives it is the
 
 Scans and watches select values using _filters_, the expression language
 described below. Add the crate with `cargo add ptscan-core`, list processes with
-[`processes`](https://docs.rs/ptscan-core/latest/ptscan_core/fn.processes.html) and
+[`processes`] and
 parse filters with
-[`FilterExpr::parse`](https://docs.rs/ptscan-core/latest/ptscan_core/struct.FilterExpr.html#method.parse).
+[`FilterExpr::parse`].
 
 <br>
 
@@ -198,3 +198,6 @@ This project bundles Adwaita icons parts of the GNOME Project under the Creative
 Commons Attribution-Share Alike 3.0 license (see [licenses](https://github.com/udoprog/ptscan/tree/main/licenses)).
 
 You can find them at <https://www.gnome.org>.
+
+[`processes`]: https://docs.rs/ptscan-core/latest/ptscan_core/fn.processes.html
+[`FilterExpr::parse`]: https://docs.rs/ptscan-core/latest/ptscan_core/enum.FilterExpr.html#method.parse

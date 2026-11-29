@@ -1259,6 +1259,42 @@ mod tests {
             panic!("child threads did not block");
         }
 
+        /// Stop the child process and wait until every thread is stopped, so
+        /// repeated scans see unchanged memory.
+        fn suspend(&self) {
+            self.handle().process.suspend().unwrap();
+            let task = format!("/proc/{}/task", self.child.0.id());
+
+            for _ in 0..500 {
+                let mut stopped = true;
+
+                for entry in fs::read_dir(&task).unwrap() {
+                    let path = entry.unwrap().path().join("stat");
+                    let Ok(stat) = fs::read_to_string(path) else {
+                        stopped = false;
+                        break;
+                    };
+                    let Some((_, rest)) = stat.rsplit_once(") ") else {
+                        stopped = false;
+                        break;
+                    };
+
+                    if !rest.starts_with('T') {
+                        stopped = false;
+                        break;
+                    }
+                }
+
+                if stopped {
+                    return;
+                }
+
+                std::thread::sleep(Duration::from_millis(10));
+            }
+
+            panic!("child threads did not stop");
+        }
+
         fn state(&self) -> char {
             let stat = fs::read_to_string(format!("/proc/{}/stat", self.child.0.id())).unwrap();
             let (_, rest) = stat.rsplit_once(") ").unwrap();
@@ -1539,6 +1575,7 @@ mod tests {
     #[test]
     fn initial_scan_results_in_address_order() {
         let holder = Holder::spawn();
+        holder.suspend();
         let mut handle = holder.handle();
         handle.refresh_modules().unwrap();
         handle.refresh_threads().unwrap();
@@ -1587,6 +1624,7 @@ mod tests {
     #[test]
     fn rescan_large_keeps_module_results() {
         let holder = Holder::spawn();
+        holder.suspend();
         let mut handle = holder.handle();
         handle.refresh_modules().unwrap();
         handle.refresh_threads().unwrap();
@@ -1640,6 +1678,7 @@ mod tests {
     #[test]
     fn exact_match_scan_pages_constant_values() {
         let holder = Holder::spawn();
+        holder.suspend();
         let mut handle = holder.handle();
         handle.refresh_modules().unwrap();
         handle.refresh_threads().unwrap();
@@ -1720,6 +1759,7 @@ mod tests {
     #[test]
     fn rescan_windows_match_rescan_small() {
         let holder = Holder::spawn();
+        holder.suspend();
         let mut handle = holder.handle();
         handle.refresh_modules().unwrap();
         handle.refresh_threads().unwrap();

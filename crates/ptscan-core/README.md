@@ -6,18 +6,22 @@
 [<img alt="build status" src="https://img.shields.io/github/actions/workflow/status/udoprog/ptscan/ci.yml?branch=main&style=for-the-badge" height="20">](https://github.com/udoprog/ptscan/actions?query=branch%3Amain)
 
 The scanning engine behind [ptscan](https://github.com/udoprog/ptscan), a
-Cheat Engine style memory and pointer scanner for Windows and Linux. Use it to
-list processes, read and write their memory, and find values and pointer paths
-with a small typed expression language, without writing any platform code.
+memory and pointer scanner for Windows and Linux (similar to Cheat Engine).
+Use it to list running processes, read and write their memory, scan for typed
+values with an expression language, and trace pointer paths behind one
+cross-platform Rust API.
 
-* **Typed scans.** Integers, floats, pointers, strings in any encoding and
-  byte arrays, filtered with the expression language below.
-* **Pointer scans.** Turn moving addresses into module-relative pointer paths.
-* **Parallel.** Scans run across the whole address space on all cores.
+* **Typed scans.** Integers, floating-point numbers, pointers, text in
+  standard encodings, and byte arrays, filtered with the expression language
+  below.
+* **Pointer scans.** Find module-relative pointer paths (chains of offsets
+  from a loaded module) to locate values that move between restarts.
+* **Parallel scans.** Scans run in parallel across readable memory regions,
+  with exact-value initial scans searched in batches.
 * **One interface.** Win32 on Windows and `/proc` with `process_vm_readv` on
   Linux sit behind the same API.
 
-The web UI that drives it is the
+For the ready-to-use browser interface, see the
 [`ptscan`](https://github.com/udoprog/ptscan#readme) binary.
 
 <br>

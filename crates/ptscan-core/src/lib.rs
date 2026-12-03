@@ -3,18 +3,22 @@
 //! [<img alt="docs.rs" src="https://img.shields.io/badge/docs.rs-ptscan--core-66c2a5?style=for-the-badge&logoColor=white&logo=data:image/svg+xml;base64,PHN2ZyByb2xlPSJpbWciIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgdmlld0JveD0iMCAwIDUxMiA1MTIiPjxwYXRoIGZpbGw9IiNmNWY1ZjUiIGQ9Ik00ODguNiAyNTAuMkwzOTIgMjE0VjEwNS41YzAtMTUtOS4zLTI4LjQtMjMuNC0zMy43bC0xMDAtMzcuNWMtOC4xLTMuMS0xNy4xLTMuMS0yNS4zIDBsLTEwMCAzNy41Yy0xNC4xIDUuMy0yMy40IDE4LjctMjMuNCAzMy43VjIxNGwtOTYuNiAzNi4yQzkuMyAyNTUuNSAwIDI2OC45IDAgMjgzLjlWMzk0YzAgMTMuNiA3LjcgMjYuMSAxOS45IDMyLjJsMTAwIDUwYzEwLjEgNS4xIDIyLjEgNS4xIDMyLjIgMGwxMDMuOS01MiAxMDMuOSA1MmMxMC4xIDUuMSAyMi4xIDUuMSAzMi4yIDBsMTAwLTUwYzEyLjItNi4xIDE5LjktMTguNiAxOS45LTMyLjJWMjgzLjljMC0xNS05LjMtMjguNC0yMy40LTMzLjd6TTM1OCAyMTQuOGwtODUgMzEuOXYtNjguMmw4NS0zN3Y3My4zek0xNTQgMTA0LjFsMTAyLTM4LjIgMTAyIDM4LjJ2LjZsLTEwMiA0MS40LTEwMi00MS40di0uNnptODQgMjkxLjFsLTg1IDQyLjV2LTc5LjFsODUtMzguOHY3NS40em0wLTExMmwtMTAyIDQxLjQtMTAyLTQxLjR2LS42bDEwMi0zOC4yIDEwMiAzOC4ydi42em0yNDAgMTEybC04NSA0Mi41di03OS4xbDg1LTM4Ljh2NzUuNHptMC0xMTJsLTEwMiA0MS40LTEwMi00MS40di0uNmwxMDItMzguMiAxMDIgMzguMnYuNnoiPjwvcGF0aD48L3N2Zz4K" height="20">](https://docs.rs/ptscan-core)
 //!
 //! The scanning engine behind [ptscan](https://github.com/udoprog/ptscan), a
-//! Cheat Engine style memory and pointer scanner for Windows and Linux. Use it to
-//! list processes, read and write their memory, and find values and pointer paths
-//! with a small typed expression language, without writing any platform code.
+//! memory and pointer scanner for Windows and Linux (similar to Cheat Engine).
+//! Use it to list running processes, read and write their memory, scan for typed
+//! values with an expression language, and trace pointer paths behind one
+//! cross-platform Rust API.
 //!
-//! * **Typed scans.** Integers, floats, pointers, strings in any encoding and
-//!   byte arrays, filtered with the expression language below.
-//! * **Pointer scans.** Turn moving addresses into module-relative pointer paths.
-//! * **Parallel.** Scans run across the whole address space on all cores.
+//! * **Typed scans.** Integers, floating-point numbers, pointers, text in
+//!   standard encodings, and byte arrays, filtered with the expression language
+//!   below.
+//! * **Pointer scans.** Find module-relative pointer paths (chains of offsets
+//!   from a loaded module) to locate values that move between restarts.
+//! * **Parallel scans.** Scans run in parallel across readable memory regions,
+//!   with exact-value initial scans searched in batches.
 //! * **One interface.** Win32 on Windows and `/proc` with `process_vm_readv` on
 //!   Linux sit behind the same API.
 //!
-//! The web UI that drives it is the
+//! For the ready-to-use browser interface, see the
 //! [`ptscan`](https://github.com/udoprog/ptscan#readme) binary.
 //!
 //! <br>

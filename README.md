@@ -5,23 +5,29 @@
 [<img alt="docs.rs" src="https://img.shields.io/badge/docs.rs-ptscan-66c2a5?style=for-the-badge&logoColor=white&logo=data:image/svg+xml;base64,PHN2ZyByb2xlPSJpbWciIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgdmlld0JveD0iMCAwIDUxMiA1MTIiPjxwYXRoIGZpbGw9IiNmNWY1ZjUiIGQ9Ik00ODguNiAyNTAuMkwzOTIgMjE0VjEwNS41YzAtMTUtOS4zLTI4LjQtMjMuNC0zMy43bC0xMDAtMzcuNWMtOC4xLTMuMS0xNy4xLTMuMS0yNS4zIDBsLTEwMCAzNy41Yy0xNC4xIDUuMy0yMy40IDE4LjctMjMuNCAzMy43VjIxNGwtOTYuNiAzNi4yQzkuMyAyNTUuNSAwIDI2OC45IDAgMjgzLjlWMzk0YzAgMTMuNiA3LjcgMjYuMSAxOS45IDMyLjJsMTAwIDUwYzEwLjEgNS4xIDIyLjEgNS4xIDMyLjIgMGwxMDMuOS01MiAxMDMuOSA1MmMxMC4xIDUuMSAyMi4xIDUuMSAzMi4yIDBsMTAwLTUwYzEyLjItNi4xIDE5LjktMTguNiAxOS45LTMyLjJWMjgzLjljMC0xNS05LjMtMjguNC0yMy40LTMzLjd6TTM1OCAyMTQuOGwtODUgMzEuOXYtNjguMmw4NS0zN3Y3My4zek0xNTQgMTA0LjFsMTAyLTM4LjIgMTAyIDM4LjJ2LjZsLTEwMiA0MS40LTEwMi00MS40di0uNnptODQgMjkxLjFsLTg1IDQyLjV2LTc5LjFsODUtMzguOHY3NS40em0wLTExMmwtMTAyIDQxLjQtMTAyLTQxLjR2LS42bDEwMi0zOC4yIDEwMiAzOC4ydi42em0yNDAgMTEybC04NSA0Mi41di03OS4xbDg1LTM4Ljh2NzUuNHptMC0xMTJsLTEwMiA0MS40LTEwMi00MS40di0uNmwxMDItMzguMiAxMDIgMzguMnYuNnoiPjwvcGF0aD48L3N2Zz4K" height="20">](https://docs.rs/ptscan)
 [<img alt="build status" src="https://img.shields.io/github/actions/workflow/status/udoprog/ptscan/ci.yml?branch=main&style=for-the-badge" height="20">](https://github.com/udoprog/ptscan/actions?query=branch%3Amain)
 
-ptscan finds the memory addresses behind the numbers in a running program, the
-way Cheat Engine does, from a web UI in your browser on Windows and Linux. Attach
-to a process, scan for a value, change it in the program, narrow the results
-until one address is left, then watch it or write to it. When the program moves
-it around between runs, a pointer scan finds a stable path back to it.
+ptscan finds, watches, and edits values in a running program's memory on
+Windows and Linux, similar to Cheat Engine. It runs as a local server and
+opens a web interface in your browser.
 
-* **Typed scans.** Integers, floats, pointers, strings in any encoding and
-  byte arrays, and the expression language below to narrow them with
-  comparisons, arithmetic, dereferences and regular expressions.
-* **Pointer scans.** Resolve addresses that move into module-relative pointer
-  paths which survive restarts.
-* **Fast.** Scans run in parallel over the whole address space, with the exact
-  value patterns of initial scans searched in batches.
-* **A browser UI.** `ptscan` serves a local web UI, so there is nothing
-  to attach a debugger-style window to, and no GUI toolkit to install.
-* **Written in Rust.** One native binary per platform, with a library you can
-  embed in your own tools.
+Attach to a running process and scan for a value you see in the program. As
+that value changes, scan again to narrow the matches down until only the
+address you want remains, then watch it or write a new value to it. When a
+program places data at a different address after a restart, a pointer scan
+finds a chain of references from a loaded module that leads back to it.
+
+* **Typed scans.** Scan for integers, floating-point numbers, pointers, text
+  in standard encodings, and byte arrays. Narrow results with the expression
+  language below using comparisons, arithmetic, following pointers, and
+  regular expressions.
+* **Pointer scans.** Find module-relative pointer paths (chains of offsets
+  from a loaded module) so you can locate values that move between restarts.
+* **Parallel scans.** Scans run in parallel across readable memory regions,
+  with exact-value initial scans searched in batches.
+* **Browser interface.** Runs as a local server with an embedded web UI, so
+  there is no separate desktop GUI toolkit to install.
+* **Single binary and Rust library.** Ships as one native binary per
+  platform, built on the [`ptscan-core`](https://docs.rs/ptscan-core)
+  library if you want to embed scanning in your own tools.
 
 <br>
 

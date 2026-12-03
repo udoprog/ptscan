@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ptscan</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
-<meta name="description" content="Cheat Engine style memory and pointer scanner for Windows and Linux, with a web UI in your browser.">
+<meta name="description" content="Find, watch, and edit values in a running program's memory from a local web interface on Windows and Linux.">
 <style>
 :root {
   --bg: #fafaf8;
@@ -47,14 +47,21 @@
 <body class="page">
 <main class="main">
   <h1 class="title">ptscan</h1>
-  <p class="lead">Finds the memory addresses behind the numbers in a running program, the way Cheat Engine does, from a web UI in your browser on Windows and Linux. Run typed value scans, narrow results with an expression language, resolve moving addresses into stable pointer paths, and update with <code>ptscan update</code>.</p>
+  <p class="lead">ptscan finds, watches, and edits values in a running program's memory on Windows and Linux, similar to Cheat Engine. It runs as a local server and opens a web interface in your browser.</p>
+
+  <h2 class="heading">How it works</h2>
+  <p>A running program keeps its numbers, text, and raw bytes in memory. Attach ptscan to a process and scan for a value you see in the program. As that value changes, scan again to narrow the matches down until only the address you want remains, then watch it or write a new value to it.</p>
+  <p>Scans support integers, floating-point numbers, pointers, text in standard encodings, and byte arrays. When matching a single value is not enough, a small expression language lets you filter results with comparisons, arithmetic, following pointers, and regular expressions.</p>
+  <p>Programs often place data at different memory addresses each time they start, so a raw address can stop working after a restart. A pointer scan finds a pointer path: a chain of references starting from a fixed part of the program (a loaded module) that still leads back to your value across runs.</p>
 
   <h2 class="heading">Install</h2>
   <div class="install">
     <pre class="cmd" id="cmd">curl -fsSL https://udoprog.github.io/ptscan/install.sh | sh</pre>
     <button class="copy" id="copy" type="button">Copy</button>
   </div>
-  <p class="note">Installs into <code>~/.local/bin</code> (set <code>PTSCAN_INSTALL_DIR</code> to change it) on Linux (<code>x86_64</code>). On Windows, download the zip from the <a class="link" href="https://github.com/udoprog/ptscan/releases">releases</a>.</p>
+  <p class="note">On Linux (<code>x86_64</code>), this installs <code>ptscan</code> into <code>~/.local/bin</code> (set <code>PTSCAN_INSTALL_DIR</code> to choose another directory). Reading another process's memory on Linux requires ptrace permission; see the <a class="link" href="https://github.com/udoprog/ptscan#linux">Linux setup notes</a>.</p>
+  <p class="note">On Windows, download the zip archive from the <a class="link" href="https://github.com/udoprog/ptscan/releases">releases page</a>.</p>
+  <p class="note">Run <code>ptscan</code> to start the local server and open the web interface, or <code>ptscan update</code> to upgrade to the latest release.</p>
 
   <h2 class="heading">Links</h2>
   <ul class="links">

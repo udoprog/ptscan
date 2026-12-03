@@ -213,7 +213,7 @@ impl Component for ScanResultDialog {
                                     invalid={self.value_error.is_some()}
                                     value={self.value.clone()}
                                     on_input={link.callback(Msg::Value)}
-                                    on_keydown={on_write_key} />
+                                    onkeydown={on_write_key} />
                                 <Button tip="Write the value as the type above at the address"
                                     icon={icon(AppIcon::Write)}
                                     busy={self.write.is_pending()}

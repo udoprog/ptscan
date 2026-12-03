@@ -830,7 +830,7 @@ impl Component for ScratchDialog {
                                     invalid={self.value_error.is_some()}
                                     value={self.value.clone()}
                                     on_input={link.callback(DialogMsg::Value)}
-                                    on_keydown={on_write_key} />
+                                    onkeydown={on_write_key} />
                                 <Button tip="Write the value at the entry's address"
                                     icon={icon(AppIcon::Write)}
                                     {busy} onclick={link.callback(|_| DialogMsg::Write)}>

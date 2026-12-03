@@ -3,6 +3,8 @@ target = "crates/web/index.html"
 dist = "target/dist"
 
 [[proxy]]
-rewrite = "/ws"
 backend = "ws://127.0.0.1:7431/ws"
-ws = true
+
+[style]
+classes = "src/style.rs"
+prefix = "ptscan-"

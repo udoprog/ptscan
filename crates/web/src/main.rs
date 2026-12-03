@@ -4,26 +4,20 @@ mod error;
 mod icons;
 mod ui;
 
-pub mod class {
-    include!(concat!(env!("OUT_DIR"), "/classes.rs"));
-}
-
-const STYLESHEET: &str = include_str!(concat!(env!("OUT_DIR"), "/style.css"));
+#[path = "style.rs"]
+pub mod class;
 
 #[yew::function_component]
 fn Root() -> yew::Html {
     let icons = yew::use_memo((), |()| icons::set());
 
     yew::html! {
-        <>
-            <sockel::Styles css={STYLESHEET} />
-            <yew::ContextProvider<sockel::IconSet> context={(*icons).clone()}>
-                <sockel::OverlayHost>
-                    <app::App />
-                    <sockel::DataTips />
-                </sockel::OverlayHost>
-            </yew::ContextProvider<sockel::IconSet>>
-        </>
+        <yew::ContextProvider<sockel::IconSet> context={(*icons).clone()}>
+            <sockel::OverlayHost>
+                <app::App />
+                <sockel::DataTips />
+            </sockel::OverlayHost>
+        </yew::ContextProvider<sockel::IconSet>>
     }
 }
 

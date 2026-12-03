@@ -433,7 +433,7 @@ impl Component for App {
                         let key = *key;
                         html! {
                             <Toast {key} tone={Tone::Neutral} duration={4000}
-                                ondismiss={ctx.link().callback(move |()| Msg::DismissNotice(key))}>
+                                on_dismiss={ctx.link().callback(move |()| Msg::DismissNotice(key))}>
                                 {text.clone()}
                             </Toast>
                         }

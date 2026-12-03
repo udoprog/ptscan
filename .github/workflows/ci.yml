@@ -39,8 +39,9 @@ jobs:
       with:
         targets: wasm32-unknown-unknown
         components: clippy
-    - uses: udoprog/actions@trug
+    - run: cargo install --locked --git https://github.com/udoprog/trug trug
     - run: trug build --release
+    - run: trug check
     - run: cargo clippy -p web --target wasm32-unknown-unknown
 
   rustfmt:

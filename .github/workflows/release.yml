@@ -33,7 +33,7 @@ jobs:
       with:
         targets: wasm32-unknown-unknown
     - uses: Swatinem/rust-cache@v2
-    - run: cargo install --locked --git https://github.com/udoprog/trug trug
+    - uses: udoprog/actions@trug
     - uses: udoprog/actions@kick
     - run: trug build --release
     - run: cargo build --release -p ptscan

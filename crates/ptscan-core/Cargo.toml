@@ -34,7 +34,7 @@ encoding_rs = "0.8.23"
 serde_cbor = "0.11.1"
 
 [target.'cfg(windows)'.dependencies.windows-sys]
-version = "0.61.2"
+version = "0.101.0"
 features = [
     "Wdk_System_Threading",
     "Win32_Foundation",

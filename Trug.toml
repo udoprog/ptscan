@@ -8,6 +8,3 @@ backend = "ws://127.0.0.1:7431/ws"
 [style]
 classes = "src/style.rs"
 prefix = "ptscan-"
-# sockel sets these inline from its own Rust, which trug doesn't scan in a
-# registry dependency.
-properties = ["--pager-chars", "--sockel-seam-at"]

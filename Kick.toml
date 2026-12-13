@@ -3,6 +3,9 @@ name = "ptscan"
 lib_badges = ["-crates.io"]
 readme_badges = ["-crates.io"]
 
+[[version_group]]
+crates = ["ptscan", "ptscan-core"]
+
 [build]
 package = "ptscan"
 pre_build = ["trug build --release"]

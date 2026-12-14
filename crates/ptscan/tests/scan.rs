@@ -202,6 +202,14 @@ mod linux {
         }
     }
 
+    /// Part of glibc, and not linked by the test binary.
+    const LIBRARY: &std::ffi::CStr = c"libresolv.so.2";
+    const RTLD_NOW: std::ffi::c_int = 2;
+
+    unsafe extern "C" {
+        fn dlopen(name: *const std::ffi::c_char, flags: std::ffi::c_int) -> *mut std::ffi::c_void;
+    }
+
     const HOLD_ENV: &str = "PTSCAN_SERVER_TEST_HOLD_VALUE";
     const HELD: u64 = 0x5eed_c0de_f00d_7a11;
     const CHANGED: u64 = 0x7a11_f00d_c0de_5eed;
@@ -211,7 +219,8 @@ mod linux {
 
     /// Run in a re-executed test binary by [`Holder::spawn`]: holds `HELD` on the
     /// heap, points `HELD_POINTER` at it and prints its address, then on each line of stdin either stores
-    /// `CHANGED` in it (`change`) or prints the value it now holds (`read`).
+    /// `CHANGED` in it (`change`), loads `LIBRARY` (`load`) or prints the value
+    /// it now holds (`read`).
     #[test]
     fn hold_value_child() {
         if std::env::var_os(HOLD_ENV).is_none() {
@@ -225,7 +234,15 @@ mod linux {
         std::io::stdout().flush().unwrap();
 
         for line in std::io::stdin().lines() {
-            if line.unwrap() == "read" {
+            let line = line.unwrap();
+
+            if line == "load" {
+                // SAFETY: the name is a C string, and loading the library runs
+                // no code with requirements of its own.
+                let library = unsafe { dlopen(LIBRARY.as_ptr(), RTLD_NOW) };
+                assert!(!library.is_null());
+                println!("loaded");
+            } else if line == "read" {
                 // SAFETY: the box is live; the parent writes it behind our back.
                 let now = unsafe { std::ptr::read_volatile(&*value) };
                 println!("now {now:x}");
@@ -285,6 +302,11 @@ mod linux {
         fn change(&mut self) {
             writeln!(self.stdin, "change").unwrap();
             read_until(&mut self.stdout, "changed");
+        }
+
+        fn load_library(&mut self) {
+            writeln!(self.stdin, "load").unwrap();
+            read_until(&mut self.stdout, "loaded");
         }
 
         fn now(&mut self) -> u64 {
@@ -633,6 +655,76 @@ mod linux {
             .unwrap()
             .decode()
             .unwrap()
+    }
+
+    async fn add(handle: &Handle, pointer: String, value_type: &str) -> api::ScratchEntry {
+        let request = api::AddScratchRequest {
+            pointer,
+            value_type: value_type.into(),
+        };
+
+        let response: api::ScratchResponse = timeout!(handle.request().body(request).send())
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert_eq!(response.error, None);
+        response.entry.expect("added entry")
+    }
+
+    /// Entries starting at a module resolve without a scan having run.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn scratch_resolves_modules_once_attached() {
+        let exe = std::env::current_exe().unwrap();
+        let exe = exe.file_name().unwrap().to_str().unwrap();
+        let handle = connect(server().await).await;
+        let entry = add(&handle, format!("\"{exe}\""), "u32").await;
+        assert_eq!(entry.address, None);
+
+        // The second process has its modules elsewhere.
+        for _ in 0..2 {
+            let holder = Holder::spawn();
+            attach(&handle, holder.child.id()).await;
+
+            let list = scratch(&handle).await;
+            let info = process_information(&handle, api::MemoryFilter::default()).await;
+            let module = info.modules.iter().find(|m| m.name == exe).unwrap();
+            assert_eq!(list.entries[0].address, Some(module.base));
+            assert_eq!(
+                list.entries[0].value,
+                Some(u32::from_ne_bytes(*b"\x7fELF").to_string())
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn scratch_resolves_library_loaded_after_attaching() {
+        let mut holder = Holder::spawn();
+        let handle = connect(server().await).await;
+        attach(&handle, holder.child.id()).await;
+
+        let library = LIBRARY.to_str().unwrap();
+        let entry = add(&handle, format!("\"{library}\""), "u32").await;
+        assert_eq!(entry.address, None);
+
+        holder.load_library();
+
+        let resolved = async {
+            loop {
+                let entry = scratch(&handle).await.entries.remove(0);
+
+                if entry.address.is_some() {
+                    break entry;
+                }
+
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+
+        let entry = timeout!(resolved);
+        assert_eq!(
+            entry.value,
+            Some(u32::from_ne_bytes(*b"\x7fELF").to_string())
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

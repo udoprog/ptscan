@@ -292,6 +292,7 @@ mod session;
 pub mod web;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::time::Instant;
 
 use anyhow::{Result, anyhow};
 use axum::Router;
@@ -313,6 +314,8 @@ pub struct Shared {
     scan_state: watch::Sender<api::ScanState>,
     progress: watch::Sender<api::ScanProgress>,
     scratch: Mutex<scratch::Scratch>,
+    /// When modules were last loaded to resolve scratch entries.
+    modules_loaded: Mutex<Option<Instant>>,
     scratch_list: watch::Sender<api::ScratchList>,
     pointer_results: Mutex<pointer_scan::PointerResults>,
     pointer_scan_state: watch::Sender<api::PointerScanState>,
@@ -337,6 +340,7 @@ impl Default for Shared {
             scan_state: watch::Sender::new(api::ScanState::default()),
             progress: watch::Sender::new(api::ScanProgress::default()),
             scratch: Mutex::default(),
+            modules_loaded: Mutex::default(),
             scratch_list: watch::Sender::new(api::ScratchList::default()),
             pointer_results: Mutex::default(),
             pointer_scan_state: watch::Sender::new(api::PointerScanState::default()),
@@ -413,8 +417,14 @@ impl Shared {
     }
 
     fn attach(&self, pid: u32) -> Result<(api::AttachState, api::SessionTarget)> {
-        let handle = ProcessHandle::open(pid)?
+        let mut handle = ProcessHandle::open(pid)?
             .ok_or_else(|| anyhow!("process {pid} does not exist or cannot be opened"))?;
+
+        // A process which is still starting may not have its modules listed
+        // yet; they are then loaded once a scan or scratch entry needs them.
+        if let Err(error) = handle.refresh_modules() {
+            tracing::warn!("Loading the modules of process {pid}: {error:#}");
+        }
 
         let name = handle.name.to_string_lossy().into_owned();
 
@@ -436,6 +446,7 @@ impl Shared {
 
         let mut current = lock(&self.handle);
         *current = Some(Arc::new(RwLock::new(handle)));
+        *lock(&self.modules_loaded) = Some(Instant::now());
         self.reset_scan();
         self.reset_pointer_scan();
         self.state.send_replace(state.clone());

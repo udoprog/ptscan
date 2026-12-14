@@ -5,12 +5,13 @@
 //! and their ids are the database ids. Values and addresses are never stored.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use api::{ConfigField, ConfigKey};
 use musli::{Decode, Encode};
-use ptscan_core::{Address, PortablePointer, ProcessHandle, Proxy as _, Type, Value};
+use ptscan_core::{Address, PortableBase, PortablePointer, ProcessHandle, Proxy as _, Type, Value};
 
 use crate::db::{self, Changes, Db, StoredWatch};
 use crate::export::{self, Export};
@@ -19,6 +20,11 @@ use crate::{Shared, lock, read};
 const POINTER: ConfigKey = ConfigKey::field(ConfigField::Pointer);
 const TYPE: ConfigKey = ConfigKey::field(ConfigField::Type);
 const ORDER: ConfigKey = ConfigKey::field(ConfigField::Order);
+
+/// How often modules are loaded again while an entry starts at one that is not
+/// known. Loading takes tens of milliseconds in a process with hundreds of
+/// modules, too long for every refresh of the list.
+const MODULES_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Stored text that no longer parses, kept so that it is shown rather than
 /// lost.
@@ -203,6 +209,17 @@ impl Scratch {
         entry.usable()
     }
 
+    /// Whether an entry starts at a module `handle` does not know.
+    fn misses_module(&self, handle: &ProcessHandle) -> bool {
+        self.entries.iter().any(|entry| match &entry.pointer {
+            Ok(PortablePointer {
+                base: PortableBase::Module { name, .. },
+                ..
+            }) => !handle.modules.modules_address.contains_key(name),
+            _ => false,
+        })
+    }
+
     fn next_order(&self) -> u64 {
         self.entries
             .iter()
@@ -258,9 +275,50 @@ fn put_order(changes: &mut Changes, order: u64) -> Result<()> {
 impl Shared {
     fn with_scratch<T>(&self, f: impl FnOnce(&mut Scratch, Option<&ProcessHandle>) -> T) -> T {
         let handle = lock(&self.handle).clone();
+
+        if let Some(handle) = &handle {
+            self.load_missing_modules(handle);
+        }
+
         let handle = handle.as_deref().map(read);
         let mut scratch = lock(&self.scratch);
         f(&mut scratch, handle.as_deref())
+    }
+
+    /// Load modules again if an entry starts at one that is not known, such as
+    /// a library the process loaded after it was attached.
+    fn load_missing_modules(&self, handle: &RwLock<ProcessHandle>) {
+        let modules = {
+            let handle = read(handle);
+
+            if !lock(&self.scratch).misses_module(&handle) {
+                return;
+            }
+
+            {
+                let mut loaded = lock(&self.modules_loaded);
+
+                if loaded.is_some_and(|at| at.elapsed() < MODULES_INTERVAL) {
+                    return;
+                }
+
+                *loaded = Some(Instant::now());
+            }
+
+            match handle.get_modules() {
+                Ok(modules) => modules,
+                Err(error) => {
+                    tracing::debug!("Loading modules: {error:#}");
+                    return;
+                }
+            }
+        };
+
+        // A scan holds the handle for as long as it runs, and waiting to write
+        // would block every other reader with it.
+        if let Ok(mut handle) = handle.try_write() {
+            handle.update_modules(modules);
+        }
     }
 
     /// Run `f` on the scratch list on a blocking thread, since reading values

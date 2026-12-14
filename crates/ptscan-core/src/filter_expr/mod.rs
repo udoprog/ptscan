@@ -585,7 +585,7 @@ impl Binary {
                     return Ok(Some(Box::new(scanner::BufferScanner::<
                         <P as PointerInfo>::ByteOrder,
                     >::new(
-                        value_type, buffer
+                        value_type, buffer, alignment
                     ))));
                 }
             }

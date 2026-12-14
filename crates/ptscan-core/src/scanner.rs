@@ -376,13 +376,14 @@ where
     }
 }
 
-/// A highly specialized, aligned zero scanner.
+/// A scanner searching for the exact bytes of a value.
 pub struct BufferScanner<B>
 where
     B: Send + Sync + byteorder::ByteOrder,
 {
     value_type: Type,
     buffer: Vec<u8>,
+    alignment: Option<usize>,
     marker: marker::PhantomData<B>,
 }
 
@@ -390,10 +391,11 @@ impl<B> BufferScanner<B>
 where
     B: Send + Sync + byteorder::ByteOrder,
 {
-    pub fn new(value_type: Type, buffer: Vec<u8>) -> Self {
+    pub fn new(value_type: Type, buffer: Vec<u8>, alignment: Option<usize>) -> Self {
         Self {
             value_type,
             buffer,
+            alignment,
             marker: marker::PhantomData,
         }
     }
@@ -414,26 +416,35 @@ where
             values,
             hits,
         } = out;
+
+        let Some(&first) = self.buffer.first() else {
+            return Ok(());
+        };
+
         let mut offset = 0usize;
 
-        while offset < data.len() && !cancel.test() {
-            let o = match memchr::memchr(self.buffer[0], &data[offset..]) {
-                Some(o) => o,
-                None => break,
+        while !cancel.test() {
+            let Some(o) = data.get(offset..).and_then(|d| memchr::memchr(first, d)) else {
+                break;
             };
 
-            offset += o;
+            let found = offset.saturating_add(o);
+            offset = align_up(found, self.alignment);
 
-            let d = &data[offset..];
-
-            if d.len() < self.buffer.len() {
-                break;
+            // NB: an unaligned match isn't a hit, and must not be stepped over
+            // whole since an aligned one can overlap it.
+            if offset != found {
+                continue;
             }
 
-            let d = &d[..self.buffer.len()];
+            let end = offset.saturating_add(self.buffer.len());
+
+            let Some(d) = data.get(offset..end) else {
+                break;
+            };
 
             if d != &self.buffer[..] {
-                offset += 1;
+                offset = offset.saturating_add(1);
                 continue;
             }
 
@@ -445,8 +456,8 @@ where
 
             addresses.push(address);
             values.push(value);
-            **hits += 1;
-            offset += self.buffer.len();
+            **hits = hits.saturating_add(1);
+            offset = end;
         }
 
         Ok(())
@@ -1298,5 +1309,49 @@ mod tests {
         }
 
         assert!(cases > 0);
+    }
+
+    /// An exact scan only finds aligned matches: an unaligned one is skipped,
+    /// and doesn't hide an aligned one it overlaps.
+    #[test]
+    fn exact_scan_skips_unaligned_matches() {
+        #[repr(align(16))]
+        struct Memory([u8; 128]);
+
+        let handle = ProcessHandle::open(std::process::id()).unwrap().unwrap();
+
+        // NB: every byte of the pattern is the same, so matches can overlap.
+        let mut memory = Memory([0; 128]);
+        let pattern = [1u8; 4];
+
+        // Aligned to 16, unaligned, and aligned to 4 only.
+        for at in [16, 37, 52] {
+            memory.0[at..at + 4].copy_from_slice(&pattern);
+        }
+
+        // An unaligned match at 78 overlapping the aligned one at 80.
+        memory.0[78..84].fill(1);
+
+        let base = memory.0.as_ptr() as u64;
+
+        for ty in [Type::U32, Type::I32] {
+            let expr = FilterExpr::parse("value == 0x01010101", &handle).unwrap();
+
+            for (alignment, expected) in [
+                (Some(4), &[16u64, 52, 80][..]),
+                (Some(8), &[16, 80][..]),
+                (Some(1), &[16, 37, 52, 78][..]),
+                (None, &[16, 37, 52, 78][..]),
+            ] {
+                let scanner = expr.scanner(alignment, &handle, ty).unwrap().unwrap();
+
+                let actual = scan(&handle, &*scanner, &memory.0, 128, ty)
+                    .into_iter()
+                    .map(|(a, _)| a.0 - base)
+                    .collect::<Vec<_>>();
+
+                assert_eq!(actual, expected, "{} with alignment {:?}", ty, alignment);
+            }
+        }
     }
 }

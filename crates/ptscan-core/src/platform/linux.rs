@@ -1409,6 +1409,21 @@ mod tests {
         assert_eq!(unique.len(), found.len(), "{:?}", found);
     }
 
+    /// The bytes of a small number nearly always occur at unaligned addresses
+    /// too, which an aligned scan skips rather than fails on.
+    #[test]
+    fn value_scan_for_small_numbers_skips_unaligned_matches() {
+        let holder = Holder::spawn();
+        let mut handle = holder.handle();
+        handle.refresh_modules().unwrap();
+
+        for number in [1, 250, 256] {
+            let filter = FilterExpr::parse(&format!("value == {}", number), &handle).unwrap();
+            let found = scan(&handle, &filter, Type::U32);
+            assert!(found.iter().all(|a| a.0 % 4 == 0), "{:?}", found);
+        }
+    }
+
     /// Only the writable parts of module images are scanned: a value in an
     /// image's writable data is found, one in its read-only data is not, and
     /// no scanned range touches code or read-only data.

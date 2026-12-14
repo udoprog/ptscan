@@ -761,15 +761,17 @@ impl TypedAll<'_> {
         last: ValueRef<'_>,
         proxy: &mut impl Proxy,
     ) -> anyhow::Result<Test> {
+        let mut result = Test::True;
+
         for m in &self.0 {
             match m.test(initial, last, proxy)? {
                 Test::False => return Ok(Test::False),
-                Test::Undefined => return Ok(Test::Undefined),
-                _ => (),
+                Test::Undefined => result = Test::Undefined,
+                Test::True => (),
             }
         }
 
-        Ok(Test::True)
+        Ok(result)
     }
 }
 
@@ -873,15 +875,17 @@ impl TypedAny<'_> {
         last: ValueRef<'_>,
         proxy: &mut impl Proxy,
     ) -> anyhow::Result<Test> {
+        let mut result = Test::False;
+
         for m in &self.0 {
             match m.test(initial, last, proxy)? {
                 Test::True => return Ok(Test::True),
-                Test::Undefined => return Ok(Test::Undefined),
-                _ => (),
+                Test::Undefined => result = Test::Undefined,
+                Test::False => (),
             }
         }
 
-        Ok(Test::False)
+        Ok(result)
     }
 }
 
@@ -1507,6 +1511,69 @@ mod tests {
 
     fn parse(input: &str) -> anyhow::Result<F> {
         Ok(parser::parse_filter(input)?)
+    }
+
+    /// `and` and `or` don't depend on the order of their operands when one
+    /// of them is undefined.
+    #[test]
+    fn test_undefined_operands() -> anyhow::Result<()> {
+        use crate::{BufferProxy, ProcessHandle, Test, ValueRef};
+        use anyhow::Context as _;
+
+        let handle = ProcessHandle::open(std::process::id())?.context("own process")?;
+        let data = 1u32.to_ne_bytes();
+
+        // `last` is none in these tests, so comparing with it is undefined.
+        let operands = [
+            ("value == 1", Some(true)),
+            ("value == 2", Some(false)),
+            ("last == 1", None),
+        ];
+
+        // NB: filter text has no `not` for a group, so negate the parsed tree.
+        let test = |filter: &str, negate: bool| -> anyhow::Result<Option<bool>> {
+            let mut expr = parse(filter)?;
+
+            if negate {
+                expr = F::Not(Box::new(expr));
+            }
+
+            let expr = expr.into_filter(&handle)?;
+            let typed = expr.type_check(&handle, Type::U32, Type::U32, Type::U32)?;
+            let mut proxy = BufferProxy::new(Address::new(0x1000), &data, &handle);
+
+            Ok(
+                match typed.test(ValueRef::None, ValueRef::None, &mut proxy)? {
+                    Test::True => Some(true),
+                    Test::False => Some(false),
+                    Test::Undefined => None,
+                },
+            )
+        };
+
+        for (a, x) in operands {
+            for (b, y) in operands {
+                let or = match (x, y) {
+                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (Some(false), Some(false)) => Some(false),
+                    _ => None,
+                };
+
+                let and = match (x, y) {
+                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (Some(true), Some(true)) => Some(true),
+                    _ => None,
+                };
+
+                for (op, expected) in [("or", or), ("and", and)] {
+                    let filter = format!("{a} {op} {b}");
+                    assert_eq!(expected, test(&filter, false)?, "{filter}");
+                    assert_eq!(expected.map(|v| !v), test(&filter, true)?, "not ({filter})");
+                }
+            }
+        }
+
+        Ok(())
     }
 
     #[test]

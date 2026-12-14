@@ -1180,6 +1180,76 @@ mod tests {
         }
     }
 
+    /// The scanners specialized for `and` and `or` find the same values as the
+    /// generic path does without a special, including when an operand is
+    /// undefined.
+    #[test]
+    fn and_or_scanners_match_default_scanner() {
+        let handle = ProcessHandle::open(std::process::id()).unwrap().unwrap();
+
+        let data = data();
+        let pad = (16 - data.as_ptr() as usize % 16) % 16;
+        let data = &data[pad..data.len() - 16];
+
+        // NB: `last` is none in an initial scan, and most values aren't
+        // readable addresses, so both make operands undefined.
+        let filters = [
+            "value == 5 or value == 7",
+            "value == 0 or value == 5",
+            "value != 0 or last == 1",
+            "value == 5 or last == 1",
+            "last == 1 or value == 5",
+            "value == 5 or *value as u32 == 0",
+            "*value as u32 == 0 or value == 5",
+            "value == 5 or *value as u32 is none",
+            "*value as u32 is none or value == 5",
+            "value >= 2 and value < 10",
+            "value == 5 and value != 0",
+            "value == 5 and *value as u32 is none",
+            "*value as u32 is none and value == 5",
+        ];
+
+        for ty in [Type::U32, Type::U64] {
+            let size = ty.size().unwrap();
+
+            for filter in filters {
+                let expr = FilterExpr::parse(filter, &handle).unwrap();
+                let typed = expr.type_check(&handle, ty, ty, ty).unwrap();
+                let special = expr.special(&handle, ty).unwrap();
+
+                let generic = DefaultScanner::new(typed.clone(), None, Some(size), size, ty);
+                let skipping =
+                    DefaultScanner::new(typed.clone(), special.as_ref(), Some(size), size, ty);
+                let specialized = expr.scanner(Some(size), &handle, ty).unwrap();
+
+                let mut scanners =
+                    vec![("default scanner with special", &skipping as &dyn Scanner)];
+
+                if let Some(specialized) = specialized.as_deref() {
+                    scanners.push(("specialized scanner", specialized));
+                }
+
+                for (name, scanner) in scanners {
+                    for chunk_size in [16, 48, 1008, 4096] {
+                        let expected = scan(&handle, &generic, data, chunk_size, ty);
+                        let actual = scan(&handle, scanner, data, chunk_size, ty);
+
+                        assert!(
+                            expected == actual,
+                            "`{}`, {} on {}, chunks of {}: {} expected, {} found",
+                            filter,
+                            name,
+                            ty,
+                            chunk_size,
+                            expected.len(),
+                            actual.len(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// The compare scanner finds the same values as the generic path does
     /// without a special, for each comparison and for ranges, on signed,
     /// unsigned and floating point types, aligned and unaligned, with values

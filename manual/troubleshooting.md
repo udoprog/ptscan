@@ -63,13 +63,20 @@ again.
 
 ### "cannot determine type of value"
 
-Two things cause this:
+Three things cause this:
 
 * You used `last` or `initial` in a first scan, where there is nothing earlier to
   compare with. Begin with something like `value is i32`, and use `value < last` in
   the rescan.
 * There is a spelling mistake. A word that ptscan doesn't know is taken to be text,
   so `helth == 5` compares a text to a number.
+* You asked about `none` and nothing else in a first scan, like `value is not none`.
+  That doesn't say what to look for, so add a type: `value as i32 is not none`.
+
+### "conflicting types" or "incompatible types"
+
+The filter uses the same place as two types, like `value == 5i32 or value == 5f32`.
+The message names both. Keep one of them, and do another scan for the other.
 
 ### "failed to convert"
 

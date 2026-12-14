@@ -666,6 +666,12 @@ mod linux {
                 "u64",
                 &less,
             ),
+            (
+                format!("value - 1 == {less}u64 and {here}"),
+                "value - 1",
+                "u64",
+                &less,
+            ),
             (here.clone(), "value - 1f32", "f32", &float),
             (
                 format!("value is not none and {here}"),

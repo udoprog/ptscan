@@ -52,6 +52,10 @@ type:
 value == -5i32
 ```
 
+Saying it once is enough. In `value != 0 and value == 250f64`, both numbers are
+taken to be `f64`. But a place is searched for as one type only, so
+`value == 250f32 or value == 250f64` is an error. Do one scan for each instead.
+
 The type has to fit the number. `1000u8` is an error, since a `u8` holds 255 at
 most.
 

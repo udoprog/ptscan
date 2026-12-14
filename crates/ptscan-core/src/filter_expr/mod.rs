@@ -1,10 +1,9 @@
 use crate::{
-    error::Error, process::MemoryInformation, scanner, utils::EscapeString, value, AddressRange,
-    Aligned, PointerInfo, ProcessInfo, Proxy, Scanner, Type, TypeHint, TypeSolveError,
-    TypedValueExpr, Unaligned, Value, ValueExpr, ValueRef,
+    error::Error, process::MemoryInformation, scanner, utils::EscapeString, value,
+    value_expr::solve, AddressRange, Aligned, PointerInfo, ProcessInfo, Proxy, Scanner, Type,
+    TypeHint, TypeSolveError, TypedValueExpr, Unaligned, Value, ValueExpr, ValueRef,
 };
 use anyhow::bail;
-use hashbrown::HashSet;
 use std::fmt;
 
 pub use self::filter_op::FilterOp;
@@ -350,12 +349,8 @@ impl Binary {
             TypeHint::NoHint,
         )?;
 
-        let expr_type = match lhs_type.solve(rhs_type) {
-            Ok(expr_type) => expr_type.ok_or_else(|| Error::BinaryTypeInference(self.clone()))?,
-            Err(TypeSolveError(lhs, rhs)) => {
-                bail!("incompatible types in expression: {} {} {}", lhs, op, rhs)
-            }
-        };
+        let expr_type = solve(op, lhs_type, rhs_type)?
+            .ok_or_else(|| Error::BinaryTypeInference(self.clone()))?;
 
         let lhs = lhs.type_check(pointer, initial_type, last_type, value_type, expr_type)?;
         let rhs = rhs.type_check(pointer, initial_type, last_type, value_type, expr_type)?;
@@ -370,39 +365,16 @@ impl Binary {
     ) -> anyhow::Result<TypeHint> {
         use self::TypeHint::*;
 
-        // comparison including value.
         let Binary(op, lhs, rhs) = self;
 
-        let (lhs, rhs) = match (lhs, rhs) {
-            (ValueExpr::Value, rhs) => {
-                let lhs = lhs.value_type_of(pointer, cast_type)?;
-                let rhs = rhs.type_of(pointer, NoHint, NoHint, cast_type, NoHint)?;
-                (lhs, rhs)
-            }
-            (lhs, ValueExpr::Value) => {
-                let lhs = lhs.type_of(pointer, NoHint, NoHint, cast_type, NoHint)?;
-                let rhs = rhs.value_type_of(pointer, cast_type)?;
-                (lhs, rhs)
-            }
-            (lhs, rhs) => {
-                let lhs = lhs.value_type_of(pointer, cast_type)?;
-                let rhs = rhs.value_type_of(pointer, cast_type)?;
-                (lhs, rhs)
-            }
-        };
+        let lhs_type = lhs.type_of(pointer, NoHint, NoHint, NoHint, NoHint)?;
+        let rhs_type = rhs.type_of(pointer, NoHint, NoHint, NoHint, NoHint)?;
+        // NB: both sides are compared as the same type.
+        let context = solve(op, lhs_type, rhs_type)?.within(cast_type);
 
-        // explicit value type
-        Ok(match (lhs, rhs) {
-            (Explicit(lhs), Explicit(rhs)) => {
-                if lhs != rhs {
-                    bail!("incompatible value in expression: {} {} {}", lhs, op, rhs)
-                }
-
-                Explicit(lhs)
-            }
-            (result, NoHint) | (NoHint, result) => result,
-            _ => NoHint,
-        })
+        let lhs = lhs.value_type_of(pointer, context)?;
+        let rhs = rhs.value_type_of(pointer, context)?;
+        solve(op, lhs, rhs)
     }
 
     fn special(
@@ -1157,8 +1129,13 @@ impl IsType {
     }
 
     fn value_type_of(&self, pointer: &impl PointerInfo, _: TypeHint) -> anyhow::Result<TypeHint> {
-        self.expr
-            .value_type_of(pointer, TypeHint::Explicit(self.ty))
+        let context = match self.ty {
+            // NB: says nothing about the type of what isn't none.
+            Type::None => TypeHint::NoHint,
+            ty => TypeHint::Explicit(ty),
+        };
+
+        self.expr.value_type_of(pointer, context)
     }
 }
 
@@ -1411,46 +1388,34 @@ fn collection_value_type_of(
 ) -> anyhow::Result<TypeHint> {
     use self::TypeHint::*;
 
-    let mut explicits = HashSet::new();
-    let mut implicits = HashSet::new();
+    let mut explicit = NoHint;
+    let mut implicits = Vec::new();
 
     for v in exprs {
         match v.value_type_of(pointer, cast_type)? {
-            Explicit(ty) => {
-                explicits.insert(ty);
-            }
-            Implicit(ty) => {
-                implicits.insert(ty);
-            }
-            _ => (),
+            NoHint => (),
+            hint @ Implicit(..) => implicits.push(hint),
+            hint => explicit = solve_value(explicit, hint, expr)?,
         }
     }
 
-    if explicits.len() > 2 {
-        bail!(
-            "found multiple conflicting explicit types {:?} in expression: {}",
-            explicits,
-            expr
-        );
+    if let Explicit(..) = explicit {
+        return Ok(explicit);
     }
 
-    if let Some(ty) = explicits.into_iter().next() {
-        return Ok(Explicit(ty));
-    }
+    implicits
+        .into_iter()
+        .try_fold(NoHint, |a, b| solve_value(a, b, expr))
+}
 
-    if implicits.len() > 2 {
-        bail!(
-            "found multiple conflicting implicit types {:?} in expression: {}",
-            implicits,
-            expr
-        );
+/// Solve two types of `value` found in `expr`.
+fn solve_value(a: TypeHint, b: TypeHint, expr: &impl fmt::Display) -> anyhow::Result<TypeHint> {
+    match (a.solve(b), a.option(), b.option()) {
+        (Err(TypeSolveError(a, b)), ..) | (Ok(TypeHint::NoHint), Some(a), Some(b)) => {
+            bail!("conflicting types for value: {} and {} in: {}", a, b, expr)
+        }
+        (Ok(hint), ..) => Ok(hint),
     }
-
-    if let Some(ty) = implicits.into_iter().next() {
-        return Ok(Implicit(ty));
-    }
-
-    Ok(NoHint)
 }
 
 #[cfg(test)]
@@ -1699,5 +1664,96 @@ mod tests {
         }
 
         Ok(())
+    }
+
+    fn searched(filter: &str) -> anyhow::Result<Option<Type>> {
+        use crate::TypeHint;
+
+        let process = FakeProcess::new();
+        let expr = parse(filter)?.into_filter(&process)?;
+        Ok(expr.value_type_of(&process, TypeHint::NoHint)?.option())
+    }
+
+    /// The type a first scan searches for, whichever side of a comparison and
+    /// of `and` each operand is on.
+    #[test]
+    fn test_searched_type() -> anyhow::Result<()> {
+        let pointer = Type::Pointer(PointerWidth::Pointer64);
+
+        for (filter, expected) in [
+            ("value == 5", Some(Type::U32)),
+            ("value - 1 == 5", Some(Type::U32)),
+            ("5 == value - 1", Some(Type::U32)),
+            // A stated type goes before that of a bare number.
+            ("value - 1 == 5u64", Some(Type::U64)),
+            ("5u64 == value - 1", Some(Type::U64)),
+            ("1 - value == 5u64", Some(Type::U64)),
+            ("value - 1u64 == 5", Some(Type::U64)),
+            ("value * 2 - 1 == 5u64", Some(Type::U64)),
+            ("value - 1 == 5 as u64", Some(Type::U64)),
+            ("(value - 1) as u64 == 5", Some(Type::U64)),
+            ("(value - 1u32) as u64 == 5u64", Some(Type::U32)),
+            ("value == 1 and value == 5u64", Some(Type::U64)),
+            ("value == 5u64 and value == 1", Some(Type::U64)),
+            // Decimals go before whole numbers.
+            ("value - 1 == 5.5", Some(Type::F32)),
+            ("5.5 == value - 1", Some(Type::F32)),
+            ("value * 2 - 1.5 == 5", Some(Type::F32)),
+            ("value > 1 and value < 5.5", Some(Type::F32)),
+            ("value < 5.5 and value > 1", Some(Type::F32)),
+            // What is dereferenced is a pointer.
+            ("*value == 5", Some(pointer)),
+            ("*(value + 4) == 5", Some(pointer)),
+            ("5 == *(4 + value)", Some(pointer)),
+            ("*(value + 4u32) == 5u64", Some(pointer)),
+            ("*(*(value + 4) + 8) as i32 == 5", Some(pointer)),
+            ("&*(value + 4) == 5", Some(pointer)),
+            ("*(value as u64) == 5", Some(Type::U64)),
+            ("value == *value", Some(pointer)),
+            ("value == 1 and *value == 5", Some(pointer)),
+            ("value == *(&value + 8) as u64", Some(Type::U64)),
+            ("*(&value + 8) as f64 == 5", None),
+            // `none` is not a type to search for.
+            ("value is none", None),
+            ("value is not none", None),
+            ("value as none == 5", None),
+            ("value is not none and value == 5u64", Some(Type::U64)),
+            ("value == 5u64 and value is not none", Some(Type::U64)),
+            ("value is none or value == 5", Some(Type::U32)),
+            ("*value as i32 is not none", Some(pointer)),
+            ("value is i32", Some(Type::I32)),
+            ("value == last", None),
+            ("helth == 5", None),
+        ] {
+            let actual = searched(filter).map_err(|e| e.context(filter.to_string()))?;
+            assert_eq!(expected, actual, "{filter}");
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_conflicting_types() {
+        for (filter, types) in [
+            ("value == 1u32 and value == 1u64", ["u32", "u64"]),
+            ("value == 1u64 or value == 1u32", ["u32", "u64"]),
+            ("value - 1u32 == 5u64", ["u32", "u64"]),
+            ("5u64 == value - 1u32", ["u32", "u64"]),
+            ("value - 1u32 - 1u64 == 5", ["u32", "u64"]),
+            ("value is i32 or value is f32", ["i32", "f32"]),
+            ("value is pointer and value == 5u64", ["pointer", "u64"]),
+            ("value == 5u64 and *value == 5", ["pointer", "u64"]),
+            ("value == \"a\" or value == 5", ["string", "u32"]),
+            ("value == 5 or value == \"a\"", ["string", "u32"]),
+        ] {
+            let error = match searched(filter) {
+                Ok(ty) => panic!("{}: {:?}", filter, ty),
+                Err(error) => error.to_string(),
+            };
+
+            for ty in types {
+                assert!(error.contains(ty), "{}: {}", filter, error);
+            }
+        }
     }
 }

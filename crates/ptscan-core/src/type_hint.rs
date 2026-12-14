@@ -2,7 +2,7 @@ use crate::Type;
 use thiserror::Error;
 
 #[derive(Debug, Clone, Error)]
-#[error("can solve between two conflicting types {0} and {1}")]
+#[error("conflicting types {0} and {1}")]
 pub struct TypeSolveError(pub Type, pub Type);
 
 #[derive(Debug, Clone, Copy)]
@@ -67,8 +67,23 @@ impl TypeHint {
             }
             // NB: explicit type hint takes precedence.
             (Self::Explicit(ty), _) | (_, Self::Explicit(ty)) => TypeHint::Explicit(ty),
-            (Self::Implicit(ty), _) | (_, Self::Implicit(ty)) => TypeHint::Implicit(ty),
-            _ => TypeHint::NoHint,
+            (Self::Implicit(lhs), Self::Implicit(rhs)) => match (lhs, rhs) {
+                (lhs, rhs) if lhs == rhs => TypeHint::Implicit(lhs),
+                // NB: a whole number can be a decimal, but not the other way
+                // around.
+                (Type::U32, Type::F32) | (Type::F32, Type::U32) => TypeHint::Implicit(Type::F32),
+                _ => TypeHint::NoHint,
+            },
+            (hint, Self::NoHint) | (Self::NoHint, hint) => hint,
         })
+    }
+
+    /// The type of something which hints at this type itself, and is used
+    /// where `context` is expected.
+    pub(crate) fn within(self, context: TypeHint) -> TypeHint {
+        match (self, context) {
+            (Self::Explicit(ty), _) | (_, Self::Explicit(ty)) => Self::Explicit(ty),
+            (hint, context) => hint.solve(context).unwrap_or(Self::NoHint),
+        }
     }
 }

@@ -2,7 +2,7 @@ use crate::{
     filter_expr::parser,
     utils::{EscapeString, Hex},
     value::Value,
-    Address, Pointer, PointerInfo, Proxy, Type, TypeHint, ValueRef,
+    Address, Pointer, PointerInfo, Proxy, Type, TypeHint, TypeSolveError, ValueRef,
 };
 use anyhow::{anyhow, bail};
 use bigdecimal::BigDecimal;
@@ -236,18 +236,7 @@ impl ValueExpr {
                 let rhs =
                     rhs.type_of(pointer, initial_type, last_type, value_type, default_hint)?;
 
-                match (lhs, rhs) {
-                    (Explicit(lhs), Explicit(rhs)) => {
-                        if lhs != rhs {
-                            bail!("incompatible types in expression: {} {} {}", lhs, op, rhs)
-                        }
-
-                        Explicit(lhs)
-                    }
-                    (Explicit(ty), _) | (_, Explicit(ty)) => Explicit(ty),
-                    (Implicit(ty), _) | (_, Implicit(ty)) => Implicit(ty),
-                    _ => default_hint,
-                }
+                solve(op, lhs, rhs)?.unwrap_or(default_hint)
             }
             Self::Cast { cast_type, .. } => Explicit(cast_type),
             Self::Number {
@@ -269,81 +258,53 @@ impl ValueExpr {
         })
     }
 
-    /// Get a type hint for the value type.
+    /// Get a type hint for `value`, where `context` is the type expected of
+    /// the whole expression.
     pub fn value_type_of(
         &self,
         pointer: &impl PointerInfo,
-        cast_type: TypeHint,
+        context: TypeHint,
+    ) -> anyhow::Result<TypeHint> {
+        use self::TypeHint::*;
+
+        let own = self.type_of(pointer, NoHint, NoHint, NoHint, NoHint)?;
+        self.value_type_as(pointer, own.within(context))
+    }
+
+    /// Get a type hint for `value`, where the expression is evaluated as
+    /// `expr_type`, whatever its operands say.
+    fn value_type_as(
+        &self,
+        pointer: &impl PointerInfo,
+        expr_type: TypeHint,
     ) -> anyhow::Result<TypeHint> {
         use self::TypeHint::*;
 
         Ok(match *self {
-            Self::Value => cast_type,
-            Self::Deref { ref value, .. } => match &**value {
-                Self::Value => Explicit(pointer.width().into_type()),
-                other => other.value_type_of(pointer, NoHint)?,
+            Self::Value => match expr_type.option() {
+                // NB: nothing can be searched for as `none`.
+                Some(Type::None) => NoHint,
+                _ => expr_type,
             },
+            Self::Deref { ref value } => {
+                value.value_type_as(pointer, Explicit(pointer.width().into_type()))?
+            }
+            Self::AddressOf { ref value } => value.value_type_as(pointer, NoHint)?,
             Self::Binary {
                 op,
                 ref lhs,
                 ref rhs,
-                ..
-            } => match (&**lhs, &**rhs) {
-                (Self::Value, other) | (other, Self::Value) => {
-                    match (
-                        other.type_of(pointer, NoHint, NoHint, NoHint, NoHint)?,
-                        cast_type,
-                    ) {
-                        (NoHint | Implicit(..), Explicit(ty)) => Explicit(ty),
-                        (other, _) => other,
-                    }
-                }
-                (lhs_expr, rhs_expr) => {
-                    let lhs = lhs_expr.value_type_of(pointer, cast_type)?;
-                    let rhs = rhs_expr.value_type_of(pointer, cast_type)?;
-
-                    match (lhs, rhs) {
-                        (Explicit(lhs), Explicit(rhs)) => {
-                            if lhs != rhs {
-                                bail!("incompatible types in expression: {} {} {}", lhs, op, rhs)
-                            }
-
-                            Explicit(lhs)
-                        }
-                        (Explicit(ty), _) | (_, Explicit(ty)) => Explicit(ty),
-                        // A side without `value` can still name its type, which
-                        // goes before the one a bare number implies.
-                        (Implicit(ty), NoHint) => rhs_expr.explicit_type_or(pointer, ty)?,
-                        (NoHint, Implicit(ty)) => lhs_expr.explicit_type_or(pointer, ty)?,
-                        (Implicit(ty), _) => Implicit(ty),
-                        _ => NoHint,
-                    }
-                }
-            },
+            } => {
+                let lhs = lhs.value_type_as(pointer, expr_type)?;
+                let rhs = rhs.value_type_as(pointer, expr_type)?;
+                solve(op, lhs, rhs)?
+            }
             Self::Cast {
                 ref expr,
-                cast_type: inner_type,
-            } => match &**expr {
-                Self::Value => Explicit(inner_type),
-                other => other.value_type_of(pointer, Explicit(inner_type))?,
-            },
+                cast_type,
+            } => expr.value_type_of(pointer, Explicit(cast_type))?,
             _ => NoHint,
         })
-    }
-
-    fn explicit_type_or(
-        &self,
-        pointer: &impl PointerInfo,
-        implicit: Type,
-    ) -> anyhow::Result<TypeHint> {
-        use self::TypeHint::*;
-
-        Ok(
-            match self.type_of(pointer, NoHint, NoHint, NoHint, NoHint)? {
-                Explicit(ty) => Explicit(ty),
-                _ => Implicit(implicit),
-            },
-        )
     }
 
     /// Evaluate the expression to return a value.
@@ -416,6 +377,17 @@ impl ValueExpr {
             }
         })
     }
+}
+
+/// Solve the types of the two sides of `op`.
+pub(crate) fn solve(
+    op: impl fmt::Display,
+    lhs: TypeHint,
+    rhs: TypeHint,
+) -> anyhow::Result<TypeHint> {
+    lhs.solve(rhs).map_err(|TypeSolveError(lhs, rhs)| {
+        anyhow!("incompatible types in expression: {} {} {}", lhs, op, rhs)
+    })
 }
 
 impl fmt::Display for ValueExpr {

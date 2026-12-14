@@ -154,6 +154,20 @@
 //!
 //! <br>
 //!
+//! #### The type of `value`
+//!
+//! A first scan searches for values of one type, which comes from how the filter uses `value`:
+//!
+//! * A type which is spelled out, like `5u64`, `value as u64` or `value is u64`, goes before the default type of a
+//!   literal, wherever each of them is. Both `value - 1 == 5u64` and `value != 0 and value == 5u64` search for `u64`.
+//! * What is dereferenced is a `pointer`, like `value` in `*(value + 4) == 5`.
+//! * With literals of both default number types, `f32` goes before `u32`, like in `value > 1 and value < 5.5`.
+//! * `is none` and `is not none` say nothing about the type.
+//!
+//! Using `value` as two different types, like in `value == 1u32 or value == 1u64`, is an error.
+//!
+//! <br>
+//!
 //! ## Value Expressions
 //!
 //! Value expressions resolve to a specific _value_ in memory.

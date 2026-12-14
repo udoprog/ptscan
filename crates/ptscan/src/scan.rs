@@ -317,13 +317,10 @@ impl Shared {
             let value_type = value.value_type_of(&*handle, TypeHint::NoHint)?;
 
             // The filter comes first, so that a number in the value expression
-            // cannot change what is searched for. The `none` of `is none` is
-            // not a type to search for.
-            match filter_type.option() {
-                None | Some(Type::None) => value_type.unwrap_or(filter_type),
-                Some(_) => filter_type,
-            }
-            .ok_or_else(|| anyhow!("cannot determine type of value"))?
+            // cannot change what is searched for.
+            filter_type
+                .unwrap_or(value_type)
+                .ok_or_else(|| anyhow!("cannot determine type of value"))?
         };
 
         refresh_modules(handle)?;

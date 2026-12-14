@@ -336,11 +336,17 @@ impl ValueExpr {
                 ..
             } => match (&**lhs, &**rhs) {
                 (Self::Value, other) | (other, Self::Value) => {
-                    other.type_of(pointer, NoHint, NoHint, NoHint, NoHint)?
+                    match (
+                        other.type_of(pointer, NoHint, NoHint, NoHint, NoHint)?,
+                        cast_type,
+                    ) {
+                        (NoHint | Implicit(..), Explicit(ty)) => Explicit(ty),
+                        (other, _) => other,
+                    }
                 }
-                (lhs, rhs) => {
-                    let lhs = lhs.value_type_of(pointer, cast_type)?;
-                    let rhs = rhs.value_type_of(pointer, cast_type)?;
+                (lhs_expr, rhs_expr) => {
+                    let lhs = lhs_expr.value_type_of(pointer, cast_type)?;
+                    let rhs = rhs_expr.value_type_of(pointer, cast_type)?;
 
                     match (lhs, rhs) {
                         (Explicit(lhs), Explicit(rhs)) => {
@@ -351,7 +357,11 @@ impl ValueExpr {
                             Explicit(lhs)
                         }
                         (Explicit(ty), _) | (_, Explicit(ty)) => Explicit(ty),
-                        (Implicit(ty), _) | (_, Implicit(ty)) => Implicit(ty),
+                        // A side without `value` can still name its type, which
+                        // goes before the one a bare number implies.
+                        (Implicit(ty), NoHint) => rhs_expr.explicit_type_or(pointer, ty)?,
+                        (NoHint, Implicit(ty)) => lhs_expr.explicit_type_or(pointer, ty)?,
+                        (Implicit(ty), _) => Implicit(ty),
                         _ => NoHint,
                     }
                 }
@@ -365,6 +375,21 @@ impl ValueExpr {
             },
             _ => NoHint,
         })
+    }
+
+    fn explicit_type_or(
+        &self,
+        pointer: &impl PointerInfo,
+        implicit: Type,
+    ) -> anyhow::Result<TypeHint> {
+        use self::TypeHint::*;
+
+        Ok(
+            match self.type_of(pointer, NoHint, NoHint, NoHint, NoHint)? {
+                Explicit(ty) => Explicit(ty),
+                _ => Implicit(implicit),
+            },
+        )
     }
 
     /// Evaluate the expression to return a value.

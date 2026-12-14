@@ -610,6 +610,52 @@ mod linux {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn filter_settles_the_result_type() {
+        let holder = Holder::spawn();
+        let handle = connect(server().await).await;
+        let mut changes = handle.on_broadcast::<api::ScanStateChanged>();
+        attach(&handle, holder.child.id()).await;
+
+        // Names the held value without saying anything about its type.
+        let here = format!("&value == {}", holder.address);
+        let less = (HELD - 1).to_string();
+        let float = (f32::from_bits(HELD as u32) - 1.0).to_string();
+
+        for (filter, value, value_type, current) in [
+            (format!("value == {HELD}u64"), "value - 1", "u64", &less),
+            (
+                format!("value != 5u64 and {here}"),
+                "value - 1",
+                "u64",
+                &less,
+            ),
+            (here.clone(), "value - 1f32", "f32", &float),
+            (
+                format!("value is not none and {here}"),
+                "value - 1f32",
+                "f32",
+                &float,
+            ),
+            (here.clone(), "(value - 1) as u64", "u64", &less),
+            (here.clone(), "(value - 1) * 1u64", "u64", &less),
+        ] {
+            let response = scan_with(&handle, request_value(&filter, value)).await;
+            assert_eq!(response, api::ScanResponse::default());
+            let state = finished(&mut changes, 1).await;
+            assert_eq!(state.last.unwrap().error, None, "{filter}: {value}");
+
+            let result = result_at(&handle, holder.address).await;
+            assert_eq!(result.value_type, value_type, "{filter}: {value}");
+            assert_eq!(&result.current, current, "{filter}: {value}");
+
+            let _: api::ScanState = timeout!(handle.request().body(api::ResetScanRequest).send())
+                .unwrap()
+                .decode()
+                .unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn suspend_and_modules_only() {
         let mut holder = Holder::spawn();
         let handle = connect(server().await).await;

@@ -1,3 +1,4 @@
+kick = "1.0"
 name = "ptscan"
 
 lib_badges = ["-crates.io"]

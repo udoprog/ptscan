@@ -529,9 +529,21 @@ impl Shared {
             .err()
             .map(|e| format!("{e:#}"));
 
+        // What writing to a result replaces, which `current` is not if there is
+        // a value expression.
+        let has_expression = !generation.value.is_default();
+
         let results = rows
             .into_iter()
             .map(|row| {
+                let value = has_expression.then(|| {
+                    handle
+                        .address_proxy(&row.address)
+                        .eval(row.value_type)
+                        .map_or(Value::None, |(value, _)| value)
+                        .to_string()
+                });
+
                 let pointer = PortablePointer::from(handle.address_to_portable_base(row.address));
 
                 api::ScanResult {
@@ -540,6 +552,7 @@ impl Shared {
                     value_type: row.value_type.to_string(),
                     last: row.last.to_string(),
                     current: row.current.to_string(),
+                    value,
                 }
             })
             .collect();

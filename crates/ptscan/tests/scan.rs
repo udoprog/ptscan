@@ -444,6 +444,7 @@ mod linux {
         assert_eq!(held.value_type, "u64");
         assert_eq!(held.last, HELD.to_string());
         assert_eq!(held.current, HELD.to_string());
+        assert_eq!(held.value, None);
 
         holder.change();
 
@@ -551,6 +552,7 @@ mod linux {
         assert_eq!(result.value_type, "pointer");
         assert_eq!(result.last, format!("0x{:X}", holder.address));
         assert_eq!(result.current, HELD.to_string());
+        assert_eq!(result.value, Some(result.last.clone()));
 
         holder.change();
         let result = result_at(&handle, holder.pointer).await;
@@ -585,6 +587,7 @@ mod linux {
         let result = result_at(&handle, holder.address).await;
         assert_eq!(result.last, HELD.to_string());
         assert_eq!(result.current, (CHANGED - HELD).to_string());
+        assert_eq!(result.value, Some(CHANGED.to_string()));
 
         let changed = format!("value == {CHANGED}u64");
 

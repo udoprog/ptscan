@@ -51,7 +51,7 @@ impl Component for ScanResultDialog {
             value_type_error: None,
             added: None,
             request: ws::Request::default(),
-            value: result.current.clone(),
+            value: result.value.as_ref().unwrap_or(&result.current).clone(),
             value_error: None,
             written: None,
             write: ws::Request::default(),

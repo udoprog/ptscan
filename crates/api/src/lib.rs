@@ -163,8 +163,11 @@ pub struct ScanResult {
     pub value_type: String,
     /// The value recorded by the last scan.
     pub last: String,
-    /// The value in memory when the page was read.
+    /// The value expression's result when the page was read.
     pub current: String,
+    /// The value in memory at the address as `value_type`, set when a value
+    /// expression makes `current` something else.
+    pub value: Option<String>,
 }
 
 /// Remove results from the current generation, which is edited in place.

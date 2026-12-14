@@ -1768,8 +1768,7 @@ mod tests {
     }
 
     /// Windowed rescans, whatever the window size, keep exactly what
-    /// `rescan_small` keeps, with the same values and in the original order,
-    /// and drop results outside the scanned memory.
+    /// `rescan_small` keeps, with the same values and in the original order.
     #[test]
     fn rescan_windows_match_rescan_small() {
         let holder = Holder::spawn();
@@ -1854,6 +1853,92 @@ mod tests {
         }
     }
 
+    /// `is none` keeps exactly the results whose expression can't be read,
+    /// and no other type test does, however the rescan is split up.
+    #[test]
+    fn is_none_keeps_unreadable_results() {
+        let holder = Holder::spawn();
+        holder.suspend();
+        let mut handle = holder.handle();
+        handle.refresh_modules().unwrap();
+        handle.refresh_threads().unwrap();
+
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .unwrap();
+
+        // Unmapped, below and above everything the child has mapped.
+        let (low, high) = (8, 0x7fff_ffff_fff0);
+        let Holder { value, pointer, .. } = holder;
+
+        let mut addresses = [low, value, pointer, high].map(Address::new);
+        addresses.sort();
+
+        let rescan = |filter: &str, window: Option<usize>| {
+            let filter = FilterExpr::parse(filter, &handle).unwrap();
+            let mut values = Values::new(Type::U64);
+
+            for _ in addresses {
+                values.push(Value::U64(1));
+            }
+
+            let mut results =
+                ScanResults::unchanged(BlockAddresses::from_sorted(1, addresses).unwrap(), values);
+            let ctx = ScanContext::new(&pool, None, NoProgress);
+
+            match window {
+                None => handle.rescan_small(ctx, &mut results, &filter),
+                Some(window) => handle.rescan_windows(ctx, &mut results, &filter, window),
+            }
+            .unwrap();
+
+            results
+                .addresses()
+                .iter()
+                .zip(results.last().iter())
+                .collect::<Vec<_>>()
+        };
+
+        let cases: [(&str, &[u64]); 8] = [
+            ("value is none", &[low, high]),
+            ("value is not none", &[value, pointer]),
+            ("value is u64", &[value, pointer]),
+            ("value is not u64", &[]),
+            ("value is not u32", &[value, pointer]),
+            // `value` holds a number which is not a readable address.
+            ("*value as u32 is none", &[low, value, high]),
+            ("*value as u32 is not none", &[pointer]),
+            ("value is not none and *value as u32 is none", &[value]),
+        ];
+
+        for (filter, expected) in cases {
+            let mut expected = expected
+                .iter()
+                .map(|&a| {
+                    let held = match a {
+                        a if a == value => Value::U64(HELD),
+                        a if a == pointer => Value::U64(value),
+                        // Results store an unreadable number as zero.
+                        _ => Value::U64(0),
+                    };
+                    (Address::new(a), held)
+                })
+                .collect::<Vec<_>>();
+            expected.sort_by_key(|(a, _)| *a);
+
+            for window in [None, Some(1001), Some(0x100_000)] {
+                assert_eq!(
+                    rescan(filter, window),
+                    expected,
+                    "{} window {:?}",
+                    filter,
+                    window
+                );
+            }
+        }
+    }
+
     const HOLD_BLOCKS_ENV: &str = "PTSCAN_TEST_HOLD_BLOCKS";
     /// `u32` words held by [`hold_blocks_child`], spanning several 64 KiB
     /// blocks.
@@ -1922,7 +2007,7 @@ mod tests {
         let density = [100, 1, 50, 0, 90, 5, 30, 100];
         let mut oracle = Vec::new();
 
-        // Unmapped, so it is rejected before any window.
+        // Unmapped, so no comparison keeps it.
         oracle.push((8u64, None));
 
         for i in 0..BLOCK_WORDS {

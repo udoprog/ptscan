@@ -793,7 +793,8 @@ impl ProcessHandle {
     ///
     /// Results are sorted by address, so the results of a window are the
     /// contiguous index range found by binary search on its bounds. Results
-    /// outside every window are rejected. Each window task decodes the
+    /// outside the scanned memory are read one at a time, since a filter like
+    /// `value is none` matches the unreadable ones. Each window task decodes the
     /// addresses of its blocks as it tests them and re-encodes the survivors,
     /// which are concatenated in window order into the new address set. The
     /// rejected values are removed in one stable pass at the end.
@@ -808,6 +809,8 @@ impl ProcessHandle {
         /// in it decodes as it would from the whole region. Strings decode at
         /// most 256 bytes.
         const MIN_TAIL: usize = 0x1000;
+        /// Results outside the scanned memory tested per window.
+        const UNSCANNED_RESULTS: usize = 0x4000;
 
         let ScanContext {
             pool: thread_pool,
@@ -860,7 +863,15 @@ impl ProcessHandle {
         // Index ranges are clamped to start where the previous one ended, so
         // every result is in at most one window even if ranges overlapped.
         let mut covered = 0usize;
-        let mut matched = 0usize;
+
+        let push_unscanned = |windows: &mut Vec<Window>, indices: std::ops::Range<usize>| {
+            for start in indices.clone().step_by(UNSCANNED_RESULTS) {
+                windows.push(Window {
+                    range_end: None,
+                    indices: start..start.saturating_add(UNSCANNED_RESULTS).min(indices.end),
+                });
+            }
+        };
 
         for range in &ranges {
             let end = range.base.0.saturating_add(range.size.0);
@@ -871,16 +882,13 @@ impl ProcessHandle {
                 let first = results.lower_bound(Address(base)).max(covered);
                 let last = results.lower_bound(Address(next)).max(first);
 
-                for index in covered..first {
-                    rejected.set(index);
-                }
+                push_unscanned(&mut windows, covered..first);
 
                 if first < last {
                     windows.push(Window {
-                        range_end: end,
+                        range_end: Some(end),
                         indices: first..last,
                     });
-                    matched = matched.saturating_add(last.saturating_sub(first));
                 }
 
                 covered = last;
@@ -888,9 +896,7 @@ impl ProcessHandle {
             }
         }
 
-        for index in covered..len {
-            rejected.set(index);
-        }
+        push_unscanned(&mut windows, covered..len);
 
         let mut last_error = None;
         let mut outputs = Vec::new();
@@ -900,71 +906,69 @@ impl ProcessHandle {
             next: 0,
         };
 
-        if matched > 0 {
-            let mut reporter = ProgressReporter::new(progress, matched, cancel, &mut last_error);
+        let mut reporter = ProgressReporter::new(progress, len, cancel, &mut last_error);
 
-            let tasks = thread_pool.current_num_threads().max(1);
-            let next_window = AtomicUsize::new(0);
+        let tasks = thread_pool.current_num_threads().max(1);
+        let next_window = AtomicUsize::new(0);
 
-            let work = Work {
-                handle: self,
-                windows: &windows,
-                next_window: &next_window,
-                results: &*results,
-                filter,
-                cancel,
-                buffer_size: usize::try_from(window_size)?.saturating_add(tail),
-                tail: u64::try_from(tail)?,
-            };
+        let work = Work {
+            handle: self,
+            windows: &windows,
+            next_window: &next_window,
+            results: &*results,
+            filter,
+            cancel,
+            buffer_size: usize::try_from(window_size)?.saturating_add(tail),
+            tail: u64::try_from(tail)?,
+        };
 
-            thread_pool.install(|| {
-                rayon::scope(|s| {
-                    let (tx, rx) = mpsc::channel::<Task>();
+        thread_pool.install(|| {
+            rayon::scope(|s| {
+                let (tx, rx) = mpsc::channel::<Task>();
 
-                    for _ in 0..tasks {
-                        let tx = tx.clone();
-                        let work = &work;
+                for _ in 0..tasks {
+                    let tx = tx.clone();
+                    let work = &work;
 
-                        s.spawn(move |_| {
-                            let result = work.run(&tx);
-                            let _ = tx.send(Task::Done(result));
-                        });
-                    }
+                    s.spawn(move |_| {
+                        let result = work.run(&tx);
+                        let _ = tx.send(Task::Done(result));
+                    });
+                }
 
-                    drop(tx);
+                drop(tx);
 
-                    let mut accepted = 0u64;
+                let mut accepted = 0u64;
 
-                    for task in rx {
-                        match task {
-                            Task::Window {
-                                window,
-                                count,
-                                accepted: a,
-                                rejected: r,
-                                kept,
-                            } => {
-                                accepted = accepted.saturating_add(a);
+                for task in rx {
+                    match task {
+                        Task::Window {
+                            window,
+                            count,
+                            accepted: a,
+                            rejected: r,
+                            kept,
+                        } => {
+                            accepted = accepted.saturating_add(a);
 
-                                for index in r {
-                                    rejected.set(index as usize);
-                                }
-
-                                if let Some(slot) = outputs.get_mut(window) {
-                                    *slot = Some(kept);
-                                }
-
-                                concat.drain(&mut outputs);
-                                reporter.tick_n(count, accepted);
+                            for index in r {
+                                rejected.set(index as usize);
                             }
-                            Task::Done(result) => {
-                                reporter.eval(result);
+
+                            if let Some(slot) = outputs.get_mut(window) {
+                                *slot = Some(kept);
                             }
+
+                            concat.drain(&mut outputs);
+                            reporter.tick_n(count, accepted);
+                        }
+                        Task::Done(result) => {
+                            reporter.eval(result);
                         }
                     }
-                })
-            });
-        }
+                }
+            })
+        });
 
         // Windows without output (cancelled or failed) keep all of their
         // results, and none of them are marked as rejected.
@@ -982,7 +986,9 @@ impl ProcessHandle {
         return Ok(());
 
         struct Window {
-            range_end: u64,
+            /// The end of the scanned range, or `None` for results outside
+            /// the scanned memory.
+            range_end: Option<u64>,
             /// The indices of the results inside the window.
             indices: std::ops::Range<usize>,
         }
@@ -1099,18 +1105,23 @@ impl ProcessHandle {
                         continue;
                     };
 
-                    let read_end = max.saturating_add(self.tail).min(window.range_end);
-                    let span = usize::try_from(read_end.saturating_sub(min))?;
+                    let data = match window.range_end {
+                        Some(range_end) => {
+                            let read_end = max.saturating_add(self.tail).min(range_end);
+                            let span = usize::try_from(read_end.saturating_sub(min))?;
 
-                    let Some(data) = buffer.get_mut(..span) else {
-                        bail!("window span {} exceeds the buffer", span);
+                            let Some(data) = buffer.get_mut(..span) else {
+                                bail!("window span {} exceeds the buffer", span);
+                            };
+
+                            let read = self
+                                .handle
+                                .process
+                                .read_process_memory(Address(min), data)?;
+                            data.get(..read).unwrap_or_default()
+                        }
+                        None => &[],
                     };
-
-                    let read = self
-                        .handle
-                        .process
-                        .read_process_memory(Address(min), data)?;
-                    let data = data.get(..read).unwrap_or_default();
 
                     let mut accepted = 0u64;
                     let mut rejected = Vec::new();
@@ -1150,14 +1161,9 @@ impl ProcessHandle {
                         let buffer = usize::try_from(address.0.saturating_sub(min))
                             .ok()
                             .and_then(|offset| data.get(offset..))
-                            .filter(|b| !b.is_empty());
+                            .unwrap_or_default();
 
-                        let Some(buffer) = buffer else {
-                            rejected.push(index);
-                            continue;
-                        };
-
-                        let mut proxy = BufferProxy::new(address, buffer, self.handle);
+                        let mut proxy = BufferProxy::with_fallback(address, buffer, self.handle);
 
                         if let Test::True =
                             self.filter

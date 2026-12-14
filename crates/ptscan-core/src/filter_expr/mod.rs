@@ -1070,7 +1070,7 @@ impl TypedIsType<'_> {
     ) -> anyhow::Result<Test> {
         let value = self.expr.eval(initial, last, proxy)?;
 
-        if value.is_none() {
+        if value.is_none() && self.ty != Type::None {
             return Ok(Test::Undefined);
         }
 

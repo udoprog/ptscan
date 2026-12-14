@@ -11,7 +11,12 @@
 //! T in this case is something discriminated by an implementor of
 //! `DynamicType`. At runtime, this determines the behavior of the `DynamicVec`.
 
+use std::convert::TryFrom;
 use std::{fmt, marker, mem, ptr};
+
+use self::storage::Storage;
+
+mod storage;
 
 /// Convert one dynamic value into another.
 ///
@@ -24,14 +29,24 @@ where
     fn convert(&self, ty: T, from: T::Value) -> T::Value;
 }
 
+/// A type of element, determined at runtime.
+///
+/// Elements are stored back to back from an address aligned to 16 bytes, so an
+/// element must not need a larger alignment than that, and its size must be a
+/// multiple of its alignment.
 pub trait DynamicType: fmt::Display + Copy + PartialEq {
     type Value;
 
     /// Get the size of the type.
     fn element_size(self) -> usize;
 
-    /// Clone the underlying data of a dynamic vector.
-    fn clone_data(self, data: &[u8]) -> Vec<u8>;
+    /// Clone `len` consecutive elements from `src` into `dst`.
+    ///
+    /// # Safety
+    ///
+    /// `src` must point to `len` valid, initialized elements of this type, and
+    /// `dst` must be valid for writes of as many. They must not overlap.
+    unsafe fn clone_elements(self, src: *const u8, dst: *mut u8, len: usize);
 
     /// Perform an unchecked read which will clone the inner value.
     ///
@@ -62,8 +77,13 @@ pub trait DynamicType: fmt::Display + Copy + PartialEq {
     /// `hole` must point to a valid, initialized element that is not used afterwards.
     unsafe fn drop_element(self, hole: *mut u8);
 
-    /// Drop the underlying data.
-    fn drop(self, data: &mut Vec<u8>, len: &mut usize);
+    /// Drop `len` consecutive elements.
+    ///
+    /// # Safety
+    ///
+    /// `data` must point to `len` valid, initialized elements that are not used
+    /// afterwards.
+    unsafe fn drop_elements(self, data: *mut u8, len: usize);
 }
 
 /// A dynamic collection of values, with the goal of supporting efficient delete
@@ -74,7 +94,8 @@ where
 {
     ty: T,
     element_size: usize,
-    data: Vec<u8>,
+    /// Holds `len` elements of `element_size` bytes.
+    data: Storage,
     len: usize,
 }
 
@@ -87,7 +108,7 @@ where
         Self {
             ty,
             element_size: ty.element_size(),
-            data: Vec::new(),
+            data: Storage::new(),
             len: 0,
         }
     }
@@ -95,29 +116,44 @@ where
     /// Creates a values collection with the given capacity.
     pub fn with_capacity(ty: T, cap: usize) -> Self {
         let element_size = ty.element_size();
-        let cap = element_size.checked_mul(cap).expect("capacity overflowed");
 
         Self {
             ty,
             element_size,
-            data: Vec::with_capacity(cap),
+            data: Storage::with_capacity(element_size.saturating_mul(cap)),
             len: 0,
         }
     }
 
-    /// Construct a dynamic collection from its raw components.
+    /// Construct a collection of `len` copies of `value`, or `None` if they
+    /// are too large to store.
     ///
     /// # Safety
     ///
-    /// `data` must hold `len` valid, initialized elements of `element_size` bytes of type `ty`.
-    #[inline]
-    pub unsafe fn from_raw_parts(ty: T, element_size: usize, data: Vec<u8>, len: usize) -> Self {
-        Self {
-            ty,
-            element_size,
-            data,
-            len,
+    /// A copy of the bytes of an element of type `ty` must be a valid element,
+    /// so elements must not own anything.
+    pub unsafe fn repeat(ty: T, value: T::Value, len: usize) -> Option<Self> {
+        let element_size = ty.element_size();
+        let total = element_size.checked_mul(len)?;
+        isize::try_from(total).ok()?;
+
+        let mut this = Self::with_capacity(ty, len);
+
+        if total > 0 {
+            let base = this.data.as_mut_ptr();
+            ty.write_unchecked(base, value);
+
+            let mut filled = element_size;
+
+            while filled < total {
+                let count = filled.min(total.saturating_sub(filled));
+                ptr::copy_nonoverlapping(base, base.add(filled), count);
+                filled = filled.saturating_add(count);
+            }
         }
+
+        this.len = len;
+        Some(this)
     }
 
     /// Get the type of the collection.
@@ -130,12 +166,6 @@ where
     #[inline]
     pub fn element_size(&self) -> usize {
         self.element_size
-    }
-
-    /// Access the underlying bytes being stored.
-    #[inline]
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.data
     }
 
     /// Convert the current collection in place.
@@ -158,14 +188,9 @@ where
                 let mut src = self.data.as_mut_ptr();
                 let mut dst = src;
 
-                let new_len = element_size
-                    .checked_mul(self.len)
-                    .expect("length overflowed");
-
                 // Leave the collection empty while it holds elements of both
                 // types, so that a panicking `converter` only leaks them.
                 let len = mem::take(&mut self.len);
-                self.data.set_len(0);
 
                 for _ in 0..len {
                     let v = self.ty.read_unchecked(src);
@@ -181,7 +206,6 @@ where
                 self.ty = ty;
                 self.element_size = element_size;
                 self.len = len;
-                self.data.set_len(new_len);
             } else {
                 let mut new = DynamicVec::with_capacity(ty, self.len);
 
@@ -222,18 +246,17 @@ where
 
     /// Clear the data from this container.
     pub fn clear(&mut self) {
-        self.ty.drop(&mut self.data, &mut self.len);
-        self.len = 0;
-        self.data.clear();
+        // Emptied first, so that a panicking drop only leaks elements.
+        let len = mem::take(&mut self.len);
+
+        // Safety: the first `len` elements are initialized, and no longer part
+        // of the collection.
+        unsafe { self.ty.drop_elements(self.data.as_mut_ptr(), len) };
     }
 
     /// Bytes used by this collection.
     pub fn bytes(&self) -> usize {
-        if self.element_size == 0 {
-            return 0;
-        }
-
-        self.data.len()
+        self.len.saturating_mul(self.element_size)
     }
 
     /// Get the value at the given location.
@@ -319,23 +342,11 @@ where
                 return;
             }
 
-            // The capacity need not be a multiple of the element size, so there
-            // can be room for only a part of an element.
-            self.data.reserve(self.element_size);
+            let start = self.bytes();
+            self.data.reserve(start.saturating_add(self.element_size));
 
-            let write_pos = self
-                .len
-                .checked_mul(self.element_size)
-                .expect("position overflowed");
-
-            let new_len = write_pos
-                .checked_add(self.element_size)
-                .expect("length overflowed");
-
-            let ptr = self.data.as_mut_ptr().add(write_pos);
+            let ptr = self.data.as_mut_ptr().add(start);
             self.ty.write_unchecked(ptr, value);
-
-            self.data.set_len(new_len);
             self.len += 1;
         };
     }
@@ -349,8 +360,18 @@ where
             );
         }
 
-        self.len += mem::replace(&mut other.len, 0);
-        self.data.append(&mut other.data);
+        let start = self.bytes();
+        let added = other.bytes();
+        self.data.reserve(start.saturating_add(added));
+
+        // Safety: there is room for `added` bytes past `start`, and the
+        // elements are moved, since `other` is left empty.
+        unsafe {
+            let dst = self.data.as_mut_ptr().add(start);
+            ptr::copy_nonoverlapping(other.data.as_ptr(), dst, added);
+        }
+
+        self.len += mem::take(&mut other.len);
     }
 
     /// Removes the element at the given index by swapping it with the element
@@ -372,18 +393,17 @@ where
                 return true;
             }
 
-            let ptr = self.data.as_ptr();
-            let hole = self.data.as_mut_ptr().add(index * self.element_size);
+            let base = self.data.as_mut_ptr();
+            let hole = base.add(index * self.element_size);
             self.ty.drop_element(hole);
 
             self.len -= 1;
 
             if index < self.len {
-                let from = ptr.add(self.len * self.element_size);
+                let from = base.add(self.len * self.element_size);
                 ptr::copy_nonoverlapping(from, hole, self.element_size);
             }
 
-            self.data.set_len(self.len * self.element_size);
             true
         }
     }
@@ -407,7 +427,7 @@ where
         // Restores a consistent collection however the loop ends: elements
         // not visited yet are moved down behind the ones kept, so a panicking
         // `keep` neither drops an element twice nor leaves a hole. Offsets are
-        // in bytes, `write <= read <= data.len()`.
+        // in bytes, `write <= read <= vec.bytes()`.
         struct Guard<'a, T>
         where
             T: DynamicType,
@@ -423,19 +443,14 @@ where
             T: DynamicType,
         {
             fn drop(&mut self) {
-                let end = self.vec.data.len();
-                let rest = end.saturating_sub(self.read);
+                let rest = self.vec.bytes().saturating_sub(self.read);
                 let size = self.vec.element_size;
 
-                unsafe {
-                    if rest > 0 && self.read != self.write {
+                if rest > 0 && self.read != self.write {
+                    unsafe {
                         let base = self.vec.data.as_mut_ptr();
                         ptr::copy(base.add(self.read), base.add(self.write), rest);
                     }
-
-                    self.vec
-                        .data
-                        .set_len(self.write.saturating_add(rest).min(end));
                 }
 
                 self.vec.len = self.kept.saturating_add(rest / size);
@@ -453,10 +468,6 @@ where
             let Some(next) = guard.read.checked_add(element_size) else {
                 break;
             };
-
-            if next > guard.vec.data.len() {
-                break;
-            }
 
             // Safety: `read..next` is an initialized element inside `data`,
             // and the element at `write <= read` was moved out or dropped
@@ -532,7 +543,13 @@ where
     T: DynamicType,
 {
     fn clone(&self) -> Self {
-        let data = self.ty.clone_data(&self.data);
+        let mut data = Storage::with_capacity(self.bytes());
+
+        // Safety: `data` has room for the elements, which are all initialized.
+        unsafe {
+            self.ty
+                .clone_elements(self.data.as_ptr(), data.as_mut_ptr(), self.len);
+        }
 
         Self {
             ty: self.ty,
@@ -548,7 +565,7 @@ where
     T: DynamicType,
 {
     fn drop(&mut self) {
-        self.ty.drop(&mut self.data, &mut self.len);
+        self.clear();
     }
 }
 
@@ -695,12 +712,14 @@ mod tests {
     #[derive(Clone, Copy, PartialEq)]
     enum Ty {
         Bytes3,
+        Wide,
         Shared,
     }
 
     #[derive(Debug, Clone, PartialEq)]
     enum Val {
         Bytes3([u8; 3]),
+        Wide(u128),
         Shared(Rc<()>),
     }
 
@@ -716,17 +735,22 @@ mod tests {
         fn element_size(self) -> usize {
             match self {
                 Ty::Bytes3 => 3,
+                Ty::Wide => 16,
                 Ty::Shared => std::mem::size_of::<Rc<()>>(),
             }
         }
 
-        fn clone_data(self, _: &[u8]) -> Vec<u8> {
-            unimplemented!()
+        unsafe fn clone_elements(self, src: *const u8, dst: *mut u8, len: usize) {
+            for n in 0..len {
+                let offset = n * self.element_size();
+                self.write_unchecked(dst.add(offset), self.read_unchecked(src.add(offset)));
+            }
         }
 
         unsafe fn read_unchecked(self, ptr: *const u8) -> Val {
             match self {
                 Ty::Bytes3 => Val::Bytes3(ptr::read(ptr as *const _)),
+                Ty::Wide => Val::Wide(ptr::read(ptr as *const _)),
                 Ty::Shared => Val::Shared(Rc::clone(&*(ptr as *const Rc<()>))),
             }
         }
@@ -734,6 +758,7 @@ mod tests {
         unsafe fn write_unchecked(self, ptr: *mut u8, value: Val) {
             match (self, value) {
                 (Ty::Bytes3, Val::Bytes3(v)) => ptr::write(ptr as *mut _, v),
+                (Ty::Wide, Val::Wide(v)) => ptr::write(ptr as *mut _, v),
                 (Ty::Shared, Val::Shared(v)) => ptr::write(ptr as *mut _, v),
                 _ => panic!("mismatched value"),
             }
@@ -750,13 +775,10 @@ mod tests {
             }
         }
 
-        fn drop(self, data: &mut Vec<u8>, len: &mut usize) {
-            for n in 0..*len {
-                unsafe { self.drop_element(data.as_mut_ptr().add(n * self.element_size())) };
+        unsafe fn drop_elements(self, data: *mut u8, len: usize) {
+            for n in 0..len {
+                self.drop_element(data.add(n * self.element_size()));
             }
-
-            *len = 0;
-            data.clear();
         }
     }
 
@@ -787,7 +809,7 @@ mod tests {
 
         for n in 0..100u8 {
             values.push(Val::Bytes3([n, n + 1, n + 2]));
-            assert!(values.data.len() <= values.data.capacity());
+            assert!(values.bytes() <= values.data.capacity());
         }
 
         assert_eq!(values.len(), 100);
@@ -841,5 +863,63 @@ mod tests {
         assert_eq!(Rc::strong_count(&value), 1);
         assert!(values.is_empty());
         assert_eq!(values.bytes(), 0);
+    }
+
+    #[test]
+    fn elements_are_aligned() {
+        let mut values = DynamicVec::new(Ty::Wide);
+        assert_eq!(values.data.as_ptr().align_offset(16), 0);
+
+        for n in 0..100 {
+            values.push(Val::Wide(n));
+            assert_eq!(values.data.as_ptr().align_offset(16), 0);
+        }
+
+        assert!((0..100)
+            .zip(values.iter())
+            .all(|(n, v)| v.read() == Val::Wide(n)));
+    }
+
+    #[test]
+    fn append_moves_elements() {
+        let value = Rc::new(());
+        let mut values = shared(&value, 3);
+        let mut other = shared(&value, 4);
+
+        values.append(&mut other);
+
+        assert_eq!((values.len(), other.len()), (7, 0));
+        assert_eq!(Rc::strong_count(&value), 8);
+        drop(other);
+        assert_eq!(Rc::strong_count(&value), 8);
+        drop(values);
+        assert_eq!(Rc::strong_count(&value), 1);
+    }
+
+    #[test]
+    fn clone_owns_its_elements() {
+        let value = Rc::new(());
+        let values = shared(&value, 3);
+        let copy = values.clone();
+
+        assert_eq!(Rc::strong_count(&value), 7);
+        drop(values);
+        assert_eq!(copy.len(), 3);
+        assert_eq!(Rc::strong_count(&value), 4);
+    }
+
+    #[test]
+    fn repeat_fills_every_element() {
+        for len in [0, 1, 2, 7, 64] {
+            let values =
+                unsafe { DynamicVec::repeat(Ty::Bytes3, Val::Bytes3([1, 2, 3]), len) }.unwrap();
+
+            assert_eq!((values.len(), values.bytes()), (len, len * 3));
+            assert_eq!(values.iter().count(), len);
+            assert!(values.iter().all(|v| v.read() == Val::Bytes3([1, 2, 3])));
+        }
+
+        let huge = unsafe { DynamicVec::repeat(Ty::Wide, Val::Wide(1), usize::MAX / 16) };
+        assert!(huge.is_none());
     }
 }

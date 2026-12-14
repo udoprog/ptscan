@@ -18,12 +18,12 @@ impl DynamicType for Type {
         Type::element_size(self)
     }
 
-    fn clone_data(self, data: &[u8]) -> Vec<u8> {
+    unsafe fn clone_elements(self, src: *const u8, dst: *mut u8, len: usize) {
         match self {
             // Special cases where we need to take care to clone each element.
-            Type::String(..) => unsafe { clone_data::<String>(data) },
-            Type::Bytes(None) => unsafe { clone_data::<Vec<u8>>(data) },
-            _ => data.to_vec(),
+            Type::String(..) => clone_elements::<String>(src, dst, len),
+            Type::Bytes(None) => clone_elements::<Vec<u8>>(src, dst, len),
+            _ => ptr::copy_nonoverlapping(src, dst, len.saturating_mul(self.element_size())),
         }
     }
 
@@ -163,10 +163,10 @@ impl DynamicType for Type {
         }
     }
 
-    fn drop(self, data: &mut Vec<u8>, len: &mut usize) {
+    unsafe fn drop_elements(self, data: *mut u8, len: usize) {
         match self {
-            Type::String(..) => unsafe { drop_data::<String>(data, len) },
-            Type::Bytes(None) => unsafe { drop_data::<Vec<u8>>(data, len) },
+            Type::String(..) => drop_elements::<String>(data, len),
+            Type::Bytes(None) => drop_elements::<Vec<u8>>(data, len),
             _ => (),
         }
     }
@@ -308,20 +308,8 @@ fn materialize(ty: Type, value: &Value, len: usize) -> Result<Values, ScanValues
         return Err(ScanValuesError);
     }
 
-    let mut one = Values::with_capacity(ty, 1);
-    one.push(value.clone());
-    let element_size = one.element_size();
-
-    // NB: `repeat` panics when the size overflows, which is checked first.
-    if element_size.checked_mul(len).is_none() {
-        return Err(ScanValuesError);
-    }
-
-    let data = one.as_bytes().repeat(len);
-
-    // Safety: `ty` owns no heap data, so `data` is `len` valid elements, each
-    // a byte copy of the one pushed above.
-    Ok(unsafe { Values::from_raw_parts(ty, element_size, data, len) })
+    // Safety: `ty` owns no heap data, so a byte copy of an element is one too.
+    unsafe { Values::repeat(ty, value.clone(), len) }.ok_or(ScanValuesError)
 }
 
 /// Write the first `len` bytes of `bytes`, padded with zeroes if it is shorter.
@@ -335,37 +323,22 @@ unsafe fn write_padded(ptr: *mut u8, bytes: &[u8], len: usize) {
     ptr::write_bytes(ptr.add(copied), 0u8, len.saturating_sub(copied));
 }
 
-/// Drop all elements in the backing vector as type `T`.
-unsafe fn drop_data<T>(data: &mut Vec<u8>, len: &mut usize) {
-    let mut ptr = data.as_mut_ptr() as *mut T;
-
-    for _ in 0..*len {
-        ptr::drop_in_place(ptr);
-        ptr = ptr.add(1);
-    }
-
-    *len = 0;
-    data.set_len(0);
+/// Drop `len` elements of type `T`.
+unsafe fn drop_elements<T>(data: *mut u8, len: usize) {
+    ptr::drop_in_place(ptr::slice_from_raw_parts_mut(data.cast::<T>(), len));
 }
 
-/// Clone the internal data as type `T`.
-unsafe fn clone_data<T>(from: &[u8]) -> Vec<u8>
+/// Clone `len` elements of type `T`.
+unsafe fn clone_elements<T>(src: *const u8, dst: *mut u8, len: usize)
 where
     T: Clone,
 {
-    let mut data = Vec::with_capacity(from.len());
-    let mut dst = data.as_mut_ptr() as *mut T;
-    let mut src = from.as_ptr() as *const T;
-    let end = from.as_ptr().add(from.len()) as *const T;
+    let src = src.cast::<T>();
+    let dst = dst.cast::<T>();
 
-    while src < end {
-        ptr::write(dst, T::clone(&*src));
-        dst = dst.add(1);
-        src = src.add(1);
+    for n in 0..len {
+        ptr::write(dst.add(n), T::clone(&*src.add(n)));
     }
-
-    data.set_len(from.len());
-    data
 }
 
 #[cfg(test)]

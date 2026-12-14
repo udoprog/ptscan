@@ -9,6 +9,7 @@
 
 use crate::{Address, PointerWidth};
 use dynamicvec::{DynamicType, DynamicVec};
+use std::ptr;
 
 impl DynamicType for PointerWidth {
     type Value = Address;
@@ -17,8 +18,9 @@ impl DynamicType for PointerWidth {
         PointerWidth::size(self)
     }
 
-    fn clone_data(self, data: &[u8]) -> Vec<u8> {
-        data.to_vec()
+    #[inline]
+    unsafe fn clone_elements(self, src: *const u8, dst: *mut u8, len: usize) {
+        ptr::copy_nonoverlapping(src, dst, len.saturating_mul(self.size()));
     }
 
     #[inline]
@@ -40,7 +42,7 @@ impl DynamicType for PointerWidth {
     #[inline]
     unsafe fn drop_element(self, _: *mut u8) {}
     #[inline]
-    fn drop(self, _: &mut Vec<u8>, _: &mut usize) {}
+    unsafe fn drop_elements(self, _: *mut u8, _: usize) {}
 }
 
 pub type Addresses = DynamicVec<PointerWidth>;

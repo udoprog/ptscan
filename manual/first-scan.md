@@ -91,6 +91,8 @@ from the one above.
 +-----------+-------------+-------------+
 ```
 
+Many of the buttons are only an icon. Rest the mouse on one to see its name.
+
 On the left are the processes on your computer. You have to tell ptscan which of
 them to look into. This is called _attaching_.
 
@@ -119,6 +121,9 @@ what is in that place, and `==` means "is equal to".
 ```text
 Found 15 results in 1 ms
 ```
+
+If it says **Scan failed** instead, see
+[troubleshooting](troubleshooting.md#the-scan-fails).
 
 There are 15 places that hold 1000. You may have a few more or less. In the list
 below, each of them has a row:
@@ -238,6 +243,5 @@ You can change it from here too. Double-click the row, type a number into
 * When some are left that all seem right, **write** to them to see which matters.
 * The **scratch list** keeps what you have found.
 
-You can try it on the gold if you like. You will find that the same steps don't
-work: scanning for the number finds places, but after a fight none of them is
-right. The [next chapter](memory.md) explains why.
+The gold and the energy are still out there, and each of them needs one more idea.
+The [next chapter](memory.md) has the one you need for the gold.

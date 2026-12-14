@@ -219,7 +219,6 @@ mod pointer_scan;
 mod process;
 mod process_handle;
 mod progress_reporter;
-mod raw_serde;
 mod scanner;
 mod sign;
 mod size;
@@ -277,7 +276,6 @@ pub use self::process_handle::{
     ProcessHandle, ProcessName, ProcessThread, Proxy, ScanContext, ScanProgress, ScanResults,
     ValueHolder,
 };
-pub use self::raw_serde::{RawDeserialize, RawSerialize};
 pub use self::scanner::{Chunk, DefaultScanner, ScanSink, Scanner};
 pub use self::sign::Sign;
 pub use self::size::Size;

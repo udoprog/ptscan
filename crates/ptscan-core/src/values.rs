@@ -7,13 +7,9 @@
 //! T in this case is `Value`, and the discriminator is `Type`. Combined this
 //! means we can store dynamically determined values with much less memory.
 
-use crate::{
-    raw_serde::{RawDeserialize, RawSerialize, RawTypeDeserialize, RawTypeSerialize},
-    Address, BitSet, Type, Value,
-};
+use crate::{Address, BitSet, Type, Value};
 use dynamicvec::{DynamicType, DynamicVec};
-use serde::{Deserialize, Serialize};
-use std::{io, mem, ptr, slice};
+use std::ptr;
 
 impl DynamicType for Type {
     type Value = Value;
@@ -328,97 +324,6 @@ fn materialize(ty: Type, value: &Value, len: usize) -> Result<Values, ScanValues
     Ok(unsafe { Values::from_raw_parts(ty, element_size, data, len) })
 }
 
-impl RawTypeDeserialize for Type {
-    unsafe fn raw_type_deserialize<R>(self, reader: &mut R, len: usize) -> io::Result<Vec<u8>>
-    where
-        R: io::Read,
-    {
-        Ok(match self {
-            Type::String(..) => {
-                deserialize_dynamic(reader, len, |vec| String::from_utf8_unchecked(vec))?
-            }
-            Type::Bytes(None) => deserialize_dynamic(reader, len, <Vec<u8>>::from)?,
-            _ => Vec::new(),
-        })
-    }
-}
-
-impl RawTypeSerialize for Type {
-    fn raw_type_serialize<W>(self, writer: &mut W, data: &[u8], len: usize) -> io::Result<()>
-    where
-        W: io::Write,
-    {
-        match self {
-            Type::String(..) => unsafe {
-                serialize_dynamic::<W, String>(writer, data.as_ptr() as *const _, len)?;
-            },
-            Type::Bytes(None) => unsafe {
-                serialize_dynamic::<W, Vec<u8>>(writer, data.as_ptr() as *const _, len)?;
-            },
-            _ => {
-                writer.write_all(data)?;
-            }
-        }
-
-        Ok(())
-    }
-}
-
-impl<T> RawSerialize for DynamicVec<T>
-where
-    T: DynamicType + RawTypeSerialize + serde::Serialize,
-{
-    /// Serialize to the given writer.
-    fn raw_serialize<W>(&self, writer: &mut W) -> anyhow::Result<()>
-    where
-        W: io::Write,
-        T: serde::Serialize,
-    {
-        serde_cbor::to_writer(
-            &mut *writer,
-            &FileHeader {
-                ty: self.ty(),
-                len: self.len(),
-                element_size: self.element_size(),
-            },
-        )?;
-
-        self.ty()
-            .raw_type_serialize(writer, self.as_bytes(), self.len())?;
-        Ok(())
-    }
-}
-
-impl<T> RawDeserialize for DynamicVec<T>
-where
-    T: DynamicType + RawTypeDeserialize,
-    for<'de> T: serde::Deserialize<'de>,
-{
-    /// Deserialize from the given reader.
-    unsafe fn raw_deserialize<R>(reader: &mut R) -> anyhow::Result<Self>
-    where
-        R: io::Read,
-        for<'de> T: serde::Deserialize<'de>,
-    {
-        let header = serde_cbor::from_reader::<FileHeader<T>, _>(&mut *reader)?;
-        let data = header.ty.raw_type_deserialize(reader, header.len)?;
-
-        Ok(Self::from_raw_parts(
-            header.ty,
-            header.element_size,
-            data,
-            header.len,
-        ))
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct FileHeader<T> {
-    ty: T,
-    len: usize,
-    element_size: usize,
-}
-
 /// Write the first `len` bytes of `bytes`, padded with zeroes if it is shorter.
 ///
 /// # Safety
@@ -461,76 +366,6 @@ where
 
     data.set_len(from.len());
     data
-}
-
-struct DynamicElementIndex {
-    #[allow(unused)]
-    offset: usize,
-    len: usize,
-}
-
-/// Serialized a dynamically sized type to the given writer.
-unsafe fn serialize_dynamic<W, T>(writer: &mut W, ptr: *const T, len: usize) -> io::Result<()>
-where
-    W: io::Write,
-    T: AsRef<[u8]>,
-{
-    let mut offset = 0usize;
-
-    for i in 0..len {
-        let ptr = ptr.add(i);
-        let r = T::as_ref(&*ptr);
-
-        let index = DynamicElementIndex {
-            offset,
-            len: r.len(),
-        };
-
-        writer.write_all(slice::from_raw_parts(
-            &index as *const _ as *const u8,
-            mem::size_of::<DynamicElementIndex>(),
-        ))?;
-
-        offset += r.len();
-    }
-
-    for i in 0..len {
-        let ptr = ptr.add(i);
-        writer.write_all(T::as_ref(&*ptr))?;
-    }
-
-    Ok(())
-}
-
-/// Deserialize a dynamically sized type from the given reader.
-unsafe fn deserialize_dynamic<R, F, T>(reader: &mut R, len: usize, decode: F) -> io::Result<Vec<u8>>
-where
-    R: io::Read,
-    F: Fn(Vec<u8>) -> T,
-{
-    let mut data = Vec::<u8>::with_capacity(mem::size_of::<T>() * len);
-    let mut buf = vec![0u8; mem::size_of::<DynamicElementIndex>()];
-
-    let mut indices = Vec::new();
-
-    for _ in 0..len {
-        reader.read_exact(&mut buf)?;
-        indices.push(ptr::read(buf.as_ptr() as *const DynamicElementIndex));
-    }
-
-    let ptr = data.as_mut_ptr() as *mut T;
-
-    for (i, DynamicElementIndex { len, .. }) in indices.into_iter().enumerate() {
-        if buf.len() < len {
-            buf.extend(std::iter::repeat_n(0u8, len - buf.len()));
-        }
-
-        reader.read_exact(&mut buf)?;
-        ptr::write(ptr.add(i), decode(buf.clone()));
-    }
-
-    data.set_len(data.capacity());
-    Ok(data)
 }
 
 #[cfg(test)]

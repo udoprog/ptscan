@@ -155,16 +155,24 @@ where
 
             // shrinking can be done in-place.
             if element_size <= self.element_size {
-                let mut dst = self.data.as_mut_ptr();
-                let mut src = self.data.as_ptr();
+                let mut src = self.data.as_mut_ptr();
+                let mut dst = src;
 
                 let new_len = element_size
                     .checked_mul(self.len)
                     .expect("length overflowed");
 
-                for _ in 0..self.len {
+                // Leave the collection empty while it holds elements of both
+                // types, so that a panicking `converter` only leaks them.
+                let len = mem::take(&mut self.len);
+                self.data.set_len(0);
+
+                for _ in 0..len {
                     let v = self.ty.read_unchecked(src);
                     let v = converter.convert(ty, v);
+                    // The value read is a clone, so the old element is still
+                    // there to drop.
+                    self.ty.drop_element(src);
                     ty.write_unchecked(dst, v);
                     src = src.add(self.element_size);
                     dst = dst.add(element_size);
@@ -172,6 +180,7 @@ where
 
                 self.ty = ty;
                 self.element_size = element_size;
+                self.len = len;
                 self.data.set_len(new_len);
             } else {
                 let mut new = DynamicVec::with_capacity(ty, self.len);
@@ -213,6 +222,7 @@ where
 
     /// Clear the data from this container.
     pub fn clear(&mut self) {
+        self.ty.drop(&mut self.data, &mut self.len);
         self.len = 0;
         self.data.clear();
     }
@@ -309,9 +319,9 @@ where
                 return;
             }
 
-            if self.data.capacity() == self.data.len() {
-                self.data.reserve(self.element_size);
-            }
+            // The capacity need not be a multiple of the element size, so there
+            // can be room for only a part of an element.
+            self.data.reserve(self.element_size);
 
             let write_pos = self
                 .len
@@ -672,5 +682,164 @@ where
 
         self.start = unsafe { self.start.add(self.element_size) };
         Some(mutator)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DynamicConverter, DynamicType, DynamicVec};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::rc::Rc;
+    use std::{fmt, ptr};
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Ty {
+        Bytes3,
+        Shared,
+    }
+
+    #[derive(Debug, Clone, PartialEq)]
+    enum Val {
+        Bytes3([u8; 3]),
+        Shared(Rc<()>),
+    }
+
+    impl fmt::Display for Ty {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("test type")
+        }
+    }
+
+    impl DynamicType for Ty {
+        type Value = Val;
+
+        fn element_size(self) -> usize {
+            match self {
+                Ty::Bytes3 => 3,
+                Ty::Shared => std::mem::size_of::<Rc<()>>(),
+            }
+        }
+
+        fn clone_data(self, _: &[u8]) -> Vec<u8> {
+            unimplemented!()
+        }
+
+        unsafe fn read_unchecked(self, ptr: *const u8) -> Val {
+            match self {
+                Ty::Bytes3 => Val::Bytes3(ptr::read(ptr as *const _)),
+                Ty::Shared => Val::Shared(Rc::clone(&*(ptr as *const Rc<()>))),
+            }
+        }
+
+        unsafe fn write_unchecked(self, ptr: *mut u8, value: Val) {
+            match (self, value) {
+                (Ty::Bytes3, Val::Bytes3(v)) => ptr::write(ptr as *mut _, v),
+                (Ty::Shared, Val::Shared(v)) => ptr::write(ptr as *mut _, v),
+                _ => panic!("mismatched value"),
+            }
+        }
+
+        unsafe fn replace_unchecked(self, ptr: *mut u8, value: Val) {
+            self.drop_element(ptr);
+            self.write_unchecked(ptr, value);
+        }
+
+        unsafe fn drop_element(self, hole: *mut u8) {
+            if let Ty::Shared = self {
+                ptr::drop_in_place(hole as *mut Rc<()>);
+            }
+        }
+
+        fn drop(self, data: &mut Vec<u8>, len: &mut usize) {
+            for n in 0..*len {
+                unsafe { self.drop_element(data.as_mut_ptr().add(n * self.element_size())) };
+            }
+
+            *len = 0;
+            data.clear();
+        }
+    }
+
+    struct Convert<F>(F);
+
+    impl<F> DynamicConverter<Ty> for Convert<F>
+    where
+        F: Fn() -> Val,
+    {
+        fn convert(&self, _: Ty, _: Val) -> Val {
+            (self.0)()
+        }
+    }
+
+    fn shared(value: &Rc<()>, len: usize) -> DynamicVec<Ty> {
+        let mut values = DynamicVec::new(Ty::Shared);
+
+        for _ in 0..len {
+            values.push(Val::Shared(value.clone()));
+        }
+
+        values
+    }
+
+    #[test]
+    fn push_elements_not_dividing_the_capacity() {
+        let mut values = DynamicVec::new(Ty::Bytes3);
+
+        for n in 0..100u8 {
+            values.push(Val::Bytes3([n, n + 1, n + 2]));
+            assert!(values.data.len() <= values.data.capacity());
+        }
+
+        assert_eq!(values.len(), 100);
+
+        for (n, value) in (0..100u8).zip(values.iter()) {
+            assert_eq!(value.read(), Val::Bytes3([n, n + 1, n + 2]));
+        }
+    }
+
+    #[test]
+    fn convert_in_place_drops_old_elements() {
+        let value = Rc::new(());
+        let mut values = shared(&value, 4);
+        assert_eq!(Rc::strong_count(&value), 5);
+
+        values.convert_in_place(&Convert(|| Val::Bytes3([1, 2, 3])), Ty::Bytes3);
+
+        assert_eq!(Rc::strong_count(&value), 1);
+        assert_eq!(values.bytes(), 4 * 3);
+        assert!(values.iter().all(|v| v.read() == Val::Bytes3([1, 2, 3])));
+    }
+
+    #[test]
+    fn convert_in_place_survives_a_panic() {
+        let value = Rc::new(());
+        let mut values = shared(&value, 4);
+        let calls = std::cell::Cell::new(0);
+
+        let convert = Convert(|| {
+            calls.set(calls.get() + 1);
+            assert!(calls.get() < 3, "stop");
+            Val::Bytes3([0xff; 3])
+        });
+
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            values.convert_in_place(&convert, Ty::Bytes3);
+        }));
+
+        assert!(result.is_err());
+        assert!(values.is_empty());
+        assert_eq!(values.bytes(), 0);
+    }
+
+    #[test]
+    fn clear_drops_elements() {
+        let value = Rc::new(());
+        let mut values = shared(&value, 4);
+
+        values.clear();
+
+        assert_eq!(Rc::strong_count(&value), 1);
+        assert!(values.is_empty());
+        assert_eq!(values.bytes(), 0);
     }
 }

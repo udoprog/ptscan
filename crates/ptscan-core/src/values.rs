@@ -77,23 +77,14 @@ impl DynamicType for Type {
                     )*
                     Type::Pointer(width) => match value {
                         Value::Pointer(value) => width.write_unchecked(ptr, value),
-                        _ => ptr::write(ptr as *mut _, Address::default()),
+                        _ => width.write_unchecked(ptr, Address::default()),
                     },
                     Type::Bytes(None) => match value {
                         Value::Bytes(b) => ptr::write(ptr as *mut _, b),
                         _ => ptr::write(ptr as *mut _, <Vec<u8>>::default()),
                     },
                     Type::Bytes(Some(len)) => match value {
-                        Value::Bytes(b) if b.len() >= len => ptr::copy_nonoverlapping(b.as_ptr(), ptr, len),
-                        Value::Bytes(b) => {
-                            let copied = usize::min(b.len(), len);
-                            ptr::copy_nonoverlapping(b.as_ptr(), ptr, copied);
-                            let rest = b.len().saturating_sub(copied);
-
-                            if rest > 0 {
-                                ptr::write_bytes(ptr, 0u8, rest);
-                            }
-                        },
+                        Value::Bytes(b) => write_padded(ptr, &b, len),
                         _ => ptr::write_bytes(ptr, 0u8, len),
                     },
                 }
@@ -130,7 +121,7 @@ impl DynamicType for Type {
                     )*
                     Type::Pointer(width) => match value {
                         Value::Pointer(value) => width.write_unchecked(ptr, value),
-                        _ => ptr::write(ptr as *mut _, Address::default()),
+                        _ => width.write_unchecked(ptr, Address::default()),
                     },
                     Type::String(..) => match value {
                         Value::String(b) => drop(ptr::replace(ptr as *mut _, b)),
@@ -141,16 +132,7 @@ impl DynamicType for Type {
                         _ => drop(ptr::replace(ptr as *mut _, <Vec<u8>>::default())),
                     },
                     Type::Bytes(Some(len)) => match value {
-                        Value::Bytes(b) if b.len() >= len => ptr::copy_nonoverlapping(b.as_ptr(), ptr, len),
-                        Value::Bytes(b) => {
-                            let copied = usize::min(b.len(), len);
-                            ptr::copy_nonoverlapping(b.as_ptr(), ptr, copied);
-                            let rest = b.len().saturating_sub(copied);
-
-                            if rest > 0 {
-                                ptr::write_bytes(ptr, 0u8, rest);
-                            }
-                        }
+                        Value::Bytes(b) => write_padded(ptr, &b, len),
                         _ => ptr::write_bytes(ptr, 0u8, len),
                     },
                 }
@@ -437,6 +419,17 @@ struct FileHeader<T> {
     element_size: usize,
 }
 
+/// Write the first `len` bytes of `bytes`, padded with zeroes if it is shorter.
+///
+/// # Safety
+///
+/// `ptr` must be valid for writes of `len` bytes.
+unsafe fn write_padded(ptr: *mut u8, bytes: &[u8], len: usize) {
+    let copied = bytes.len().min(len);
+    ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, copied);
+    ptr::write_bytes(ptr.add(copied), 0u8, len.saturating_sub(copied));
+}
+
 /// Drop all elements in the backing vector as type `T`.
 unsafe fn drop_data<T>(data: &mut Vec<u8>, len: &mut usize) {
     let mut ptr = data.as_mut_ptr() as *mut T;
@@ -543,7 +536,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::{Value, Values};
-    use crate::{Encoding, Type};
+    use crate::{Address, Encoding, PointerWidth, Type};
+    use dynamicvec::DynamicType;
 
     #[test]
     fn test_values() {
@@ -564,6 +558,79 @@ mod tests {
             vec![Value::U32(42)],
             values.iter().map(|v| v.read()).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn fixed_bytes_read_back() {
+        let mut values = Values::new(Type::Bytes(Some(3)));
+
+        for n in 0..100u8 {
+            values.push(Value::Bytes(vec![n, n + 1, n + 2]));
+        }
+
+        assert_eq!(values.bytes(), 300);
+
+        for (n, value) in (0..100u8).zip(values.iter()) {
+            assert_eq!(value.read(), Value::Bytes(vec![n, n + 1, n + 2]));
+        }
+    }
+
+    /// Write and replace `value` in the middle of a buffer filled with `0xff`,
+    /// returning the bytes of the element once nothing around it has changed.
+    fn written(ty: Type, value: Value) -> Vec<u8> {
+        const GUARD: usize = 16;
+
+        let size = ty.element_size();
+
+        let check = |write: unsafe fn(Type, *mut u8, Value)| {
+            // Aligned for any of the types written.
+            let mut buf = [u128::MAX; 4];
+            let len = std::mem::size_of_val(&buf);
+            assert!(GUARD + size < len);
+
+            // Safety: the element is inside of `buf`, and owns no memory.
+            let bytes = unsafe {
+                let base = buf.as_mut_ptr().cast::<u8>();
+                write(ty, base.add(GUARD), value.clone());
+                std::slice::from_raw_parts(base, len)
+            };
+
+            let (before, rest) = bytes.split_at(GUARD);
+            let (element, after) = rest.split_at(size);
+            assert!(before.iter().all(|b| *b == 0xff), "written before element");
+            assert!(after.iter().all(|b| *b == 0xff), "written past element");
+            element.to_vec()
+        };
+
+        let element = check(<Type as DynamicType>::write_unchecked);
+        assert_eq!(element, check(<Type as DynamicType>::replace_unchecked));
+        element
+    }
+
+    #[test]
+    fn short_bytes_are_padded_with_zeroes() {
+        let ty = Type::Bytes(Some(5));
+
+        assert_eq!(written(ty, Value::Bytes(vec![1, 2])), [1, 2, 0, 0, 0]);
+        assert_eq!(written(ty, Value::Bytes(vec![])), [0; 5]);
+        assert_eq!(
+            written(ty, Value::Bytes(vec![1, 2, 3, 4, 5, 6])),
+            [1, 2, 3, 4, 5]
+        );
+        assert_eq!(written(ty, Value::None), [0; 5]);
+    }
+
+    #[test]
+    fn pointers_stay_inside_their_width() {
+        for width in [PointerWidth::Pointer32, PointerWidth::Pointer64] {
+            let ty = Type::Pointer(width);
+
+            assert_eq!(written(ty, Value::None), vec![0; width.size()]);
+            assert_eq!(
+                written(ty, Value::Pointer(Address(0x01010101))).get(..4),
+                Some(&[1; 4][..])
+            );
+        }
     }
 
     #[test]

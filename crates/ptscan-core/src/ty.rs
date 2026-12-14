@@ -158,7 +158,7 @@ impl Type {
     /// Convert one value into the given type.
     pub fn convert(self, pointer: &impl PointerInfo, other: Value) -> Value {
         match (self, other) {
-            (Self::None, Value::None) => Value::None,
+            (_, Value::None) => Value::None,
             (Self::Pointer(..), other @ Value::Pointer(..)) => other,
             (Self::U8, other @ Value::U8(..)) => other,
             (Self::I8, other @ Value::I8(..)) => other,

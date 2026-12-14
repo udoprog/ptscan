@@ -1,3 +1,7 @@
+use crate::encoding::MAX_STRING_SIZE;
+use regex::bytes::Regex;
+use regex_syntax::hir::{Hir, HirKind, Look, Repetition};
+
 const ZERO: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 /// test if the given slice contains all zeros.
@@ -52,7 +56,6 @@ pub(crate) fn find_first_nonzero(mut data: &[u8]) -> Option<usize> {
 #[derive(Debug, Clone)]
 pub enum Special {
     Bytes(Vec<u8>),
-    NotBytes(Vec<u8>),
     Zero(usize),
     NonZero(Option<usize>),
     /// All the inner specials must match.
@@ -60,10 +63,82 @@ pub enum Special {
     /// Any of the inner specials match.
     Any(Vec<Special>),
     /// Special seek for a regular expression.
-    Regex(regex::bytes::Regex),
+    Regex(Regex, Extent),
+}
+
+/// How far from a match the value holding it can start.
+#[derive(Debug, Clone, Copy)]
+pub enum Extent {
+    /// The value is this many bytes.
+    Sized(usize),
+    /// The value is text up to a null byte.
+    Text,
+    /// The value is text up to a null byte, and starts with the match.
+    TextStart,
+}
+
+/// Rewrite a regular expression to find every match in whatever surrounds
+/// it.
+///
+/// Assertions like `^`, `$` and `\b` depend on where the value starts and
+/// ends, which isn't known when searching memory, so they are dropped. Matches
+/// are made as short as possible, since only their start is used.
+fn relax(hir: &Hir) -> Hir {
+    match hir.kind() {
+        HirKind::Empty | HirKind::Look(..) => Hir::empty(),
+        HirKind::Literal(literal) => Hir::literal(literal.0.clone()),
+        HirKind::Class(class) => Hir::class(class.clone()),
+        HirKind::Repetition(repetition) => Hir::repetition(Repetition {
+            min: repetition.min,
+            max: repetition.max,
+            greedy: false,
+            sub: Box::new(relax(&repetition.sub)),
+        }),
+        HirKind::Capture(capture) => relax(&capture.sub),
+        HirKind::Concat(all) => Hir::concat(all.iter().map(relax).collect()),
+        HirKind::Alternation(any) => Hir::alternation(any.iter().map(relax).collect()),
+    }
+}
+
+/// Parse a regular expression as [`Regex`] does.
+fn parse(pattern: &str) -> Option<Hir> {
+    regex_syntax::ParserBuilder::new()
+        .utf8(false)
+        .build()
+        .parse(pattern)
+        .ok()
+}
+
+/// The first place a text holding the byte at `at` can start.
+fn text_start(data: &[u8], at: usize) -> usize {
+    let start = at.saturating_sub(MAX_STRING_SIZE.saturating_sub(1));
+
+    data.get(start..at)
+        .and_then(|data| memchr::memrchr(0, data))
+        .map_or(start, |null| start.saturating_add(null).saturating_add(1))
 }
 
 impl Special {
+    /// Seek for a regular expression in UTF-8 text.
+    pub(crate) fn text_regex(pattern: &str) -> Option<Self> {
+        let hir = parse(pattern)?;
+
+        let extent = if hir.properties().look_set_prefix().contains(Look::Start) {
+            Extent::TextStart
+        } else {
+            Extent::Text
+        };
+
+        let regex = Regex::new(&relax(&hir).to_string()).ok()?;
+        Some(Self::Regex(regex, extent))
+    }
+
+    /// Seek for a regular expression in values of `size` bytes.
+    pub(crate) fn bytes_regex(pattern: &str, size: usize) -> Option<Self> {
+        let regex = Regex::new(&relax(&parse(pattern)?).to_string()).ok()?;
+        Some(Self::Regex(regex, Extent::Sized(size)))
+    }
+
     /// How many bytes before an offset found by [`Special::test`] a value
     /// containing that byte can start.
     ///
@@ -71,7 +146,9 @@ impl Special {
     /// the value.
     pub fn lookbehind(&self) -> usize {
         match *self {
-            Self::NonZero(Some(width)) => width.saturating_sub(1),
+            Self::NonZero(Some(width)) | Self::Regex(_, Extent::Sized(width)) => {
+                width.saturating_sub(1)
+            }
             Self::All(ref inner) | Self::Any(ref inner) => {
                 inner.iter().map(Self::lookbehind).max().unwrap_or_default()
             }
@@ -112,7 +189,6 @@ impl Special {
 
                 None
             }
-            Self::NotBytes(..) => None,
             Self::NonZero(..) => find_first_nonzero(data),
             Self::Zero(width) => {
                 if width == 0 {
@@ -151,7 +227,26 @@ impl Special {
 
                 None
             }
-            Self::Regex(ref regex) => regex.find(data).map(|m| m.start()),
+            Self::Regex(ref regex, extent) => {
+                let found = regex.find(data).map(|m| m.start());
+
+                if let Extent::Sized(..) = extent {
+                    return found;
+                }
+
+                // A text reaching past the end of the data can match with what
+                // isn't seen here.
+                let tail = text_start(data, data.len());
+
+                let start = match (found, extent) {
+                    (Some(at), Extent::TextStart) => usize::min(at, tail),
+                    (Some(at), _) => text_start(data, at),
+                    (None, _) => tail,
+                };
+
+                // NB: a text never starts with a null byte.
+                find_first_nonzero(data.get(start..)?).map(|skip| start.saturating_add(skip))
+            }
         }
     }
 }

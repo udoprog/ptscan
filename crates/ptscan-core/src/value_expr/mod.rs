@@ -1,8 +1,8 @@
 use crate::{
-    filter_expr::{ast::ValueTrait, parser},
+    filter_expr::parser,
     utils::{EscapeString, Hex},
     value::Value,
-    Address, Pointer, PointerInfo, Proxy, Sign, Type, TypeHint, ValueRef,
+    Address, Pointer, PointerInfo, Proxy, Type, TypeHint, ValueRef,
 };
 use anyhow::{anyhow, bail};
 use bigdecimal::BigDecimal;
@@ -207,52 +207,6 @@ impl ValueExpr {
     pub fn parse(input: &str) -> anyhow::Result<ValueExpr> {
         let expr = parser::parse_value(input)?;
         expr.eval()
-    }
-
-    /// Get relevant traits of the expression.
-    pub fn traits(&self) -> (ValueTrait, Sign) {
-        use num_traits::Zero as _;
-
-        let value_trait = match self {
-            Self::Value => ValueTrait::IsValue,
-            Self::Deref { value } if **value == ValueExpr::Value => ValueTrait::IsDeref,
-            Self::Number { value, .. } => {
-                if value.is_zero() {
-                    ValueTrait::Zero
-                } else {
-                    ValueTrait::NonZero
-                }
-            }
-            Self::Decimal { value, .. } => {
-                if value.is_zero() {
-                    ValueTrait::Zero
-                } else {
-                    ValueTrait::NonZero
-                }
-            }
-            Self::String { value, .. } => {
-                if value.as_bytes().iter().all(|c| *c == 0) {
-                    ValueTrait::Zero
-                } else {
-                    ValueTrait::NonZero
-                }
-            }
-            Self::Bytes { value } => {
-                if value.iter().all(|c| *c == 0) {
-                    ValueTrait::Zero
-                } else {
-                    ValueTrait::NonZero
-                }
-            }
-            _ => ValueTrait::NonZero,
-        };
-
-        let sign = match self {
-            Self::Number { value, .. } => Sign::from(value.sign()),
-            _ => Sign::NoSign,
-        };
-
-        (value_trait, sign)
     }
 
     /// Get the type of the expression.
@@ -471,11 +425,15 @@ impl fmt::Display for ValueExpr {
             Self::Last => "last".fmt(fmt),
             Self::Initial => "initial".fmt(fmt),
             Self::Deref { value } => match **value {
-                ref binary @ Self::Binary { .. } => write!(fmt, "*({})", binary),
+                ref inner @ (Self::Binary { .. } | Self::Cast { .. }) => {
+                    write!(fmt, "*({})", inner)
+                }
                 ref other => write!(fmt, "*{}", other),
             },
             Self::AddressOf { value } => match **value {
-                ref binary @ Self::Binary { .. } => write!(fmt, "&({})", binary),
+                ref inner @ (Self::Binary { .. } | Self::Cast { .. }) => {
+                    write!(fmt, "&({})", inner)
+                }
                 ref other => write!(fmt, "&{}", other),
             },
             Self::Binary { op, lhs, rhs } => write!(fmt, "({}) {} ({})", lhs, op, rhs),

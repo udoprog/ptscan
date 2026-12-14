@@ -177,9 +177,10 @@ this is "Rince" and then some letters. Here are a few pieces that get you far:
 | `^` | The start of the text, when it comes first |
 | `$` | The end of the text, when it comes last |
 
-A pattern may match anywhere in a text. With `^` and `$` you pin it to both ends.
-This finds each text that is a capital letter, then small letters, and ends in
-"wind", with nothing around it:
+A pattern may match anywhere in a text, and the result is the whole text, from where
+it starts. With `^` and `$` you pin the pattern to both ends. This finds each text
+that is a capital letter, then small letters, and ends in "wind", with nothing
+around it:
 
 ```text
 value ~ "^[A-Z][a-z]+wind$"

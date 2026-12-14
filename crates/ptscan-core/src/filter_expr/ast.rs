@@ -1,15 +1,6 @@
 use crate::{filter_expr::FilterOp, value_expr::ast::ValueExpr, ProcessInfo, Type};
 use anyhow::bail;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ValueTrait {
-    IsValue,
-    IsDeref,
-    IsNone,
-    NonZero,
-    Zero,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FilterExpr {
     /// Invert the truth value of an expression.

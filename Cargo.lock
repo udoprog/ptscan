@@ -1841,6 +1841,7 @@ dependencies = [
  "num-traits",
  "rayon",
  "regex",
+ "regex-syntax",
  "serde",
  "serde_cbor",
  "thiserror 2.0.21",

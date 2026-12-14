@@ -11,6 +11,19 @@ pub enum FilterOp {
     StartsWith,
 }
 
+impl FilterOp {
+    /// The comparison which holds with its sides swapped.
+    pub(crate) fn flip(self) -> Self {
+        match self {
+            Self::Gt => Self::Lt,
+            Self::Gte => Self::Lte,
+            Self::Lt => Self::Gt,
+            Self::Lte => Self::Gte,
+            op => op,
+        }
+    }
+}
+
 impl fmt::Display for FilterOp {
     fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

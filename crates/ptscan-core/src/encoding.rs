@@ -7,6 +7,9 @@ use thiserror::Error;
 
 const READ_BUFFER_SIZE: usize = 0x100;
 
+/// The most bytes [`Encoding::stream_decode`] reads of a string.
+pub(crate) const MAX_STRING_SIZE: usize = READ_BUFFER_SIZE;
+
 #[derive(Debug, Error)]
 #[error("encountered character in target encoding: {0:?}")]
 pub struct UnmappableCharacter(char);
@@ -43,6 +46,10 @@ impl<'de> serde::Deserialize<'de> for Encoding {
 }
 
 impl Encoding {
+    pub(crate) fn is_utf8(self) -> bool {
+        self.0 == encoding_rs::UTF_8
+    }
+
     /// Get the size of the buffer needed to store the specified string.
     pub fn size(self, s: &str) -> Option<usize> {
         if self.0 == encoding_rs::UTF_8 {
@@ -118,7 +125,9 @@ impl Encoding {
     ) -> anyhow::Result<(Value, Option<usize>)> {
         use encoding_rs::DecoderResult;
 
-        let mut decoder = self.0.new_decoder();
+        // NB: memory is read as the encoding asked for, even if its first bytes
+        // happen to be the byte order mark of another.
+        let mut decoder = self.0.new_decoder_without_bom_handling();
 
         // NB: start out as empty to quickly skip over malformed sequences.
         let mut output = String::new();
@@ -131,7 +140,7 @@ impl Encoding {
             let len = reader.read_memory(address, &mut input)?;
 
             let (mut last, mut input) = match len {
-                0 => (true, &[][..]),
+                0 => return Ok((Value::None, None)),
                 len if len == input.len() => (true, &input[..]),
                 len => (true, &input[..len]),
             };

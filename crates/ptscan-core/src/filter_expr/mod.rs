@@ -1,13 +1,12 @@
 use crate::{
-    error::Error, process::MemoryInformation, scanner, value, AddressRange, Aligned, PointerInfo,
-    ProcessInfo, Proxy, Scanner, Sign, Type, TypeHint, TypeSolveError, TypedValueExpr, Unaligned,
-    Value, ValueExpr, ValueRef,
+    error::Error, process::MemoryInformation, scanner, utils::EscapeString, value, AddressRange,
+    Aligned, PointerInfo, ProcessInfo, Proxy, Scanner, Type, TypeHint, TypeSolveError,
+    TypedValueExpr, Unaligned, Value, ValueExpr, ValueRef,
 };
 use anyhow::bail;
 use hashbrown::HashSet;
 use std::fmt;
 
-use self::ast::ValueTrait;
 pub use self::filter_op::FilterOp;
 pub use self::special::Special;
 
@@ -144,7 +143,10 @@ impl FilterExpr {
         }
     }
 
-    /// Construct a special filter.
+    /// Construct a special, which a first scan uses to skip memory.
+    ///
+    /// It may only skip what can't hold a match, so this is `None` unless
+    /// that is certain.
     pub fn special(
         &self,
         pointer: &impl PointerInfo,
@@ -154,11 +156,13 @@ impl FilterExpr {
             Self::Binary(m) => m.special(pointer, value_type),
             Self::All(m) => m.special(pointer, value_type),
             Self::Any(m) => m.special(pointer, value_type),
-            Self::IsPointer(..) => Ok(Some(Special::NonZero(Some(pointer.width().size())))),
+            Self::IsPointer(m) => Ok(non_zero_special(&m.expr, pointer, value_type)),
             Self::IsType(..) => Ok(None),
-            Self::IsNan(is_nan) => is_nan.special(pointer, value_type),
-            Self::Not(m) => m.special(pointer, value_type),
-            Self::Regex(m) => m.special(),
+            Self::IsNan(m) => Ok(non_zero_special(&m.expr, pointer, value_type)),
+            // NB: a special finds what might match, which says nothing about
+            // what doesn't.
+            Self::Not(..) => Ok(None),
+            Self::Regex(m) => Ok(m.special(pointer, value_type)),
         }
     }
 
@@ -253,67 +257,64 @@ impl TypedBinary<'_> {
         last: ValueRef<'_>,
         proxy: &mut impl Proxy,
     ) -> anyhow::Result<Test> {
-        use self::FilterOp::*;
-
-        macro_rules! binary {
-            ($expr_a:expr, $expr_b:expr, $a:ident $op:tt $b:ident) => {
-                match ($expr_a, $expr_b) {
-                    (Value::None, _) => return Ok(Test::Undefined),
-                    (_, Value::None) => return Ok(Test::Undefined),
-                    (Value::Pointer($a), Value::Pointer($b)) => $a $op $b,
-                    (Value::U8($a), Value::U8($b)) => $a $op $b,
-                    (Value::I8($a), Value::I8($b)) => $a $op $b,
-                    (Value::U16($a), Value::U16($b)) => $a $op $b,
-                    (Value::I16($a), Value::I16($b)) => $a $op $b,
-                    (Value::U32($a), Value::U32($b)) => $a $op $b,
-                    (Value::I32($a), Value::I32($b)) => $a $op $b,
-                    (Value::U64($a), Value::U64($b)) => $a $op $b,
-                    (Value::I64($a), Value::I64($b)) => $a $op $b,
-                    (Value::U128($a), Value::U128($b)) => $a $op $b,
-                    (Value::I128($a), Value::I128($b)) => $a $op $b,
-                    (Value::F32($a), Value::F32($b)) => $a $op $b,
-                    (Value::F64($a), Value::F64($b)) => $a $op $b,
-                    (Value::String($a), Value::String($b)) => $a $op $b,
-                    (Value::Bytes($a), Value::Bytes($b)) => $a $op $b,
-                    _ => false,
-                }
-            };
-        }
-
         let Self(op, lhs, rhs) = self;
 
         let lhs = lhs.eval(initial, last, proxy)?;
         let rhs = rhs.eval(initial, last, proxy)?;
 
-        // NB: we treat 'none' specially:
-        // The only allowed match on none is to compare against something which is strictly not equal to it, like value != none.
-        let result = match op {
-            Eq => binary!(lhs, rhs, a == b),
-            Neq => binary!(lhs, rhs, a != b),
-            Lt => binary!(lhs, rhs, a < b),
-            Lte => binary!(lhs, rhs, a <= b),
-            Gt => binary!(lhs, rhs, a > b),
-            Gte => binary!(lhs, rhs, a >= b),
-            StartsWith => match lhs {
-                Value::String(lhs) => match rhs {
-                    Value::None => return Ok(Test::Undefined),
-                    Value::String(rhs) => lhs.starts_with(&rhs),
-                    Value::Bytes(rhs) => lhs.as_bytes().starts_with(&rhs),
-                    _ => false,
-                },
-                Value::Bytes(lhs) => match rhs {
-                    Value::None => return Ok(Test::Undefined),
-                    Value::String(rhs) => lhs.starts_with(rhs.as_bytes()),
-                    Value::Bytes(rhs) => lhs.starts_with(&rhs),
-                    _ => false,
-                },
-                Value::None => return Ok(Test::Undefined),
-                _ => false,
-            },
-        };
-
-        Ok(result.into())
+        Ok(compare(*op, &lhs, &rhs))
     }
+}
+
+/// Compare two values of the same type.
+fn compare(op: FilterOp, lhs: &Value, rhs: &Value) -> Test {
+    use self::FilterOp::*;
+
+    macro_rules! binary {
+        ($expr_a:expr, $expr_b:expr, $a:ident $op:tt $b:ident) => {
+            match ($expr_a, $expr_b) {
+                (Value::None, _) => return Test::Undefined,
+                (_, Value::None) => return Test::Undefined,
+                (Value::Pointer($a), Value::Pointer($b)) => $a $op $b,
+                (Value::U8($a), Value::U8($b)) => $a $op $b,
+                (Value::I8($a), Value::I8($b)) => $a $op $b,
+                (Value::U16($a), Value::U16($b)) => $a $op $b,
+                (Value::I16($a), Value::I16($b)) => $a $op $b,
+                (Value::U32($a), Value::U32($b)) => $a $op $b,
+                (Value::I32($a), Value::I32($b)) => $a $op $b,
+                (Value::U64($a), Value::U64($b)) => $a $op $b,
+                (Value::I64($a), Value::I64($b)) => $a $op $b,
+                (Value::U128($a), Value::U128($b)) => $a $op $b,
+                (Value::I128($a), Value::I128($b)) => $a $op $b,
+                (Value::F32($a), Value::F32($b)) => $a $op $b,
+                (Value::F64($a), Value::F64($b)) => $a $op $b,
+                (Value::String($a), Value::String($b)) => $a $op $b,
+                (Value::Bytes($a), Value::Bytes($b)) => $a $op $b,
+                _ => false,
+            }
+        };
+    }
+
+    // NB: we treat 'none' specially:
+    // The only allowed match on none is to compare against something which is strictly not equal to it, like value != none.
+    let result = match op {
+        Eq => binary!(lhs, rhs, a == b),
+        Neq => binary!(lhs, rhs, a != b),
+        Lt => binary!(lhs, rhs, a < b),
+        Lte => binary!(lhs, rhs, a <= b),
+        Gt => binary!(lhs, rhs, a > b),
+        Gte => binary!(lhs, rhs, a >= b),
+        StartsWith => match (lhs, rhs) {
+            (Value::None, _) | (_, Value::None) => return Test::Undefined,
+            (Value::String(lhs), Value::String(rhs)) => lhs.starts_with(rhs.as_str()),
+            (Value::String(lhs), Value::Bytes(rhs)) => lhs.as_bytes().starts_with(rhs),
+            (Value::Bytes(lhs), Value::String(rhs)) => lhs.starts_with(rhs.as_bytes()),
+            (Value::Bytes(lhs), Value::Bytes(rhs)) => lhs.starts_with(rhs),
+            _ => false,
+        },
+    };
+
+    result.into()
 }
 
 /// Only match values which are exactly equal.
@@ -409,70 +410,80 @@ impl Binary {
         pointer: &impl PointerInfo,
         value_type: Type,
     ) -> anyhow::Result<Option<Special>> {
-        use self::FilterOp::*;
-        use self::Sign::*;
-        use self::ValueExpr::*;
-        use self::ValueTrait::*;
-
         let self::Binary(op, lhs, rhs) = self;
 
-        let exact = match (op, lhs.reduced(), rhs.reduced()) {
-            (Eq, Number { value, .. }, Value) | (Eq, Value, Number { value, .. }) => {
-                Some(value::Value::from_bigint(value_type, value)?)
-            }
-            (Eq, Decimal { value, .. }, Value) | (Eq, Value, Decimal { value, .. }) => {
-                Some(value::Value::from_bigdecimal(value_type, value)?)
-            }
-            (Eq, String { value }, Value) | (Eq, Value, String { value }) => {
-                Some(value::Value::String(value.to_owned()))
-            }
-            (Eq, Bytes { value }, Value) | (Eq, Value, Bytes { value }) => {
-                Some(value::Value::Bytes(value.clone()))
-            }
-            (StartsWith, Value, String { value }) => Some(value::Value::String(value.to_owned())),
-            (StartsWith, Value, Bytes { value }) => Some(value::Value::Bytes(value.clone())),
-            _ => None,
+        if let Some(special) = deref_special(lhs, pointer).or_else(|| deref_special(rhs, pointer)) {
+            return Ok(Some(special));
+        }
+
+        let non_zero = Special::NonZero(value_type.size());
+
+        let (op, constant) = match self.constant_comparison(pointer, value_type) {
+            Ok(Some(comparison)) => comparison,
+            Ok(None) => return Ok(None),
+            Err(error) if *op == FilterOp::Eq => return Err(error),
+            // Nothing compares with a constant the type can't hold.
+            Err(..) => return Ok(Some(non_zero)),
         };
 
-        if let Some(value) = exact {
-            let width = value.size(pointer).unwrap_or(16);
-            let mut buf = Vec::with_capacity(width);
-
-            value.encode(pointer, &mut buf);
-
-            if buf.iter().all(|c| *c == 0) {
-                return Ok(Some(Special::Zero(width)));
-            } else {
-                return Ok(Some(Special::Bytes(buf)));
+        if matches!(op, FilterOp::Eq | FilterOp::StartsWith) {
+            match encode_constant(&constant, pointer, value_type) {
+                Some(bytes) if !bytes.is_empty() => {
+                    return Ok(Some(if bytes.iter().all(|c| *c == 0) {
+                        Special::Zero(bytes.len())
+                    } else {
+                        Special::Bytes(bytes)
+                    }));
+                }
+                _ => (),
             }
         }
 
-        // expressions that only matches non-zeroed regions.
-        let non_zero = match (op, lhs.traits(), rhs.traits()) {
-            // any derefs must be done on a non-zero value.
-            (_, (IsDeref, _), _) | (_, _, (IsDeref, _)) => true,
-            // value equals something that is non-zero.
-            (Eq, (IsValue, _), (NonZero, _)) | (Eq, (NonZero, _), (IsValue, _)) => true,
-            // value does not equal to zero.
-            (Neq, (IsValue, _), (Zero, _)) | (Neq, (Zero, _), (IsValue, _)) => true,
-            // value is greater than non-zero positive.
-            (Gte, (IsValue, _), (NonZero, Plus)) => true,
-            // value is less than non-zero negative.
-            (Lte, (IsValue, _), (NonZero, Minus)) => true,
-            // less than zero.
-            (Lt, (IsValue, _), (NonZero, Minus)) => true,
-            (Lt, (IsValue, _), (Zero, _)) => true,
-            // greater than zero.
-            (Gt, (IsValue, _), (NonZero, Plus)) => true,
-            (Gt, (IsValue, _), (Zero, _)) => true,
-            _ => false,
-        };
-
-        if non_zero {
-            return Ok(Some(Special::NonZero(value_type.size())));
+        // NB: a string never starts with a zero byte, there it is none.
+        if let Type::String(..) = value_type {
+            return Ok(Some(non_zero));
         }
 
-        Ok(None)
+        // Zeros can only be skipped if they don't match.
+        Ok(match compare(op, &value_type.default_value(), &constant) {
+            Test::True => None,
+            _ => Some(non_zero),
+        })
+    }
+
+    /// Recognize a comparison of `value` against a literal, as `value <op>
+    /// constant` with the constant as it is when the filter is tested.
+    fn constant_comparison(
+        &self,
+        pointer: &impl PointerInfo,
+        value_type: Type,
+    ) -> anyhow::Result<Option<(FilterOp, value::Value)>> {
+        let self::Binary(op, lhs, rhs) = self;
+
+        // NB: a cast to another type can make different values equal.
+        let lhs = without_casts_to(lhs, value_type);
+        let rhs = without_casts_to(rhs, value_type);
+
+        let (op, literal) = match (lhs, rhs) {
+            (ValueExpr::Value, literal) => (*op, literal),
+            (_, ValueExpr::Value) if *op == FilterOp::StartsWith => return Ok(None),
+            (literal, ValueExpr::Value) => (op.flip(), literal),
+            _ => return Ok(None),
+        };
+
+        let constant = match literal {
+            ValueExpr::Number { value, .. } => value::Value::from_bigint(value_type, value)?,
+            ValueExpr::Decimal { value, .. } => value::Value::from_bigdecimal(value_type, value)?,
+            ValueExpr::String { value } => {
+                value_type.convert(pointer, value::Value::String(value.clone()))
+            }
+            ValueExpr::Bytes { value } => {
+                value_type.convert(pointer, value::Value::Bytes(value.clone()))
+            }
+            _ => return Ok(None),
+        };
+
+        Ok(Some((op, constant)))
     }
 
     fn scanner<P>(
@@ -485,43 +496,28 @@ impl Binary {
         P: PointerInfo,
     {
         use self::FilterOp::*;
-        use self::ValueExpr::*;
 
-        let self::Binary(op, lhs, rhs) = self;
-
-        let not_equal = match (op, lhs.reduced(), rhs.reduced()) {
-            (Neq, Number { value, .. }, Value) | (Neq, Value, Number { value, .. }) => {
-                Some(value::Value::from_bigint(value_type, value)?)
-            }
-            (Neq, Decimal { value, .. }, Value) | (Neq, Value, Decimal { value, .. }) => {
-                Some(value::Value::from_bigdecimal(value_type, value)?)
-            }
-            (Neq, String { value }, Value) | (Neq, Value, String { value }) => {
-                Some(value::Value::String(value.to_owned()))
-            }
-            (Neq, Bytes { value }, Value) | (Neq, Value, Bytes { value }) => {
-                Some(value::Value::Bytes(value.clone()))
-            }
+        let constant = match self.0 {
+            Eq | Neq => self.constant_comparison(pointer, value_type)?,
             _ => None,
         };
 
-        if let Some(value) = not_equal {
-            // NB: size the element by the type scanned, not the process: a
-            // 32-bit pointer in a 64-bit process is four bytes. And `-0.0`
-            // is equal to zero, but isn't zero bytes, so floats are scanned
-            // by the generic path.
-            let type_size = match value {
-                _ if matches!(value_type, Type::F32 | Type::F64) => None,
-                value::Value::Pointer(..) => value_type.size(),
-                value::Value::F32(..) | value::Value::F64(..) => None,
-                ref value => value.size(pointer),
-            };
+        // NB: the texts which equal a constant can differ in what follows
+        // them, and zero is equal to `-0.0`, which isn't zero bytes.
+        let exact = constant
+            .filter(|_| !matches!(value_type, Type::String(..)))
+            .and_then(|(op, constant)| {
+                let bytes = encode_constant(&constant, pointer, value_type)?;
+                let sized = value_type.size().is_none_or(|size| size == bytes.len());
+                (sized && !bytes.is_empty()).then_some((op, bytes))
+            });
 
-            if let (Some(type_size), Some(alignment)) = (type_size, alignment) {
-                let mut buf = Vec::with_capacity(type_size);
-                value.encode(pointer, &mut buf);
+        if let Some((op, bytes)) = exact {
+            let type_size = bytes.len();
+            let is_zero = bytes.iter().all(|c| *c == 0);
 
-                if buf.iter().all(|c| *c == 0) {
+            match (op, is_zero, alignment) {
+                (Neq, true, Some(alignment)) => {
                     return Ok(Some(Box::new(scanner::BytesScanner::<
                         _,
                         <P as PointerInfo>::ByteOrder,
@@ -533,67 +529,51 @@ impl Binary {
                         value_type,
                     ))));
                 }
-            }
-        }
-
-        let equal = match (op, lhs.reduced(), rhs.reduced()) {
-            (Eq, Number { value, .. }, Value) | (Eq, Value, Number { value, .. }) => {
-                Some(value::Value::from_bigint(value_type, value)?)
-            }
-            (Eq, Decimal { value, .. }, Value) | (Eq, Value, Decimal { value, .. }) => {
-                Some(value::Value::from_bigdecimal(value_type, value)?)
-            }
-            (Eq, String { value }, Value) | (Eq, Value, String { value }) => {
-                Some(value::Value::String(value.to_owned()))
-            }
-            (Eq, Bytes { value }, Value) | (Eq, Value, Bytes { value }) => {
-                Some(value::Value::Bytes(value.clone()))
-            }
-            _ => None,
-        };
-
-        if let Some(value) = equal {
-            if let Some(type_size) = value.size(pointer) {
-                let mut buffer = Vec::with_capacity(type_size);
-                value.encode(pointer, &mut buffer);
-
-                if buffer.iter().all(|c| *c == 0) {
-                    if let Some(alignment) = alignment {
-                        return Ok(Some(Box::new(scanner::BytesScanner::<
-                            _,
-                            <P as PointerInfo>::ByteOrder,
-                            _,
-                        >::new(
-                            scanner::FindZero,
-                            Aligned(alignment),
-                            type_size,
-                            value_type,
-                        ))));
-                    } else {
-                        return Ok(Some(Box::new(scanner::BytesScanner::<
-                            _,
-                            <P as PointerInfo>::ByteOrder,
-                            _,
-                        >::new(
-                            scanner::FindZero,
-                            Unaligned,
-                            type_size,
-                            value_type,
-                        ))));
-                    }
-                } else {
+                (Eq, true, Some(alignment)) => {
+                    return Ok(Some(Box::new(scanner::BytesScanner::<
+                        _,
+                        <P as PointerInfo>::ByteOrder,
+                        _,
+                    >::new(
+                        scanner::FindZero,
+                        Aligned(alignment),
+                        type_size,
+                        value_type,
+                    ))));
+                }
+                (Eq, true, None) => {
+                    return Ok(Some(Box::new(scanner::BytesScanner::<
+                        _,
+                        <P as PointerInfo>::ByteOrder,
+                        _,
+                    >::new(
+                        scanner::FindZero,
+                        Unaligned,
+                        type_size,
+                        value_type,
+                    ))));
+                }
+                (Eq, false, _) => {
                     return Ok(Some(Box::new(scanner::BufferScanner::<
                         <P as PointerInfo>::ByteOrder,
                     >::new(
-                        value_type, buffer, alignment
+                        value_type, bytes, alignment
                     ))));
                 }
+                _ => (),
             }
         }
 
         if let Some(comparison) = self.comparison(value_type) {
+            // NB: only a zero float is left here, which is a range since
+            // it's two bit patterns.
+            let comparisons = match comparison {
+                (Eq, constant) => vec![(Gte, constant.clone()), (Lte, constant)],
+                comparison => vec![comparison],
+            };
+
             return Ok(compare_scanner::<<P as PointerInfo>::ByteOrder>(
-                &[comparison],
+                &comparisons,
                 alignment,
                 value_type,
             ));
@@ -605,23 +585,11 @@ impl Binary {
     /// Recognize a comparison of `value` against a constant, as `value <op>
     /// constant` with the constant converted to `value_type`.
     fn comparison(&self, value_type: Type) -> Option<(FilterOp, value::Value)> {
-        use self::FilterOp::*;
-
         let self::Binary(op, lhs, rhs) = self;
 
         let (op, constant) = match (lhs, rhs) {
             (ValueExpr::Value, constant) => (*op, constant),
-            (constant, ValueExpr::Value) => {
-                let op = match op {
-                    Lt => Gt,
-                    Lte => Gte,
-                    Gt => Lt,
-                    Gte => Lte,
-                    other => *other,
-                };
-
-                (op, constant)
-            }
+            (constant, ValueExpr::Value) => (op.flip(), constant),
             _ => return None,
         };
 
@@ -638,6 +606,77 @@ impl Binary {
         };
 
         Some((op, constant))
+    }
+}
+
+/// Strip casts which leave a value of type `ty` as it is.
+fn without_casts_to(expr: &ValueExpr, ty: Type) -> &ValueExpr {
+    let inner = match expr {
+        ValueExpr::Cast { expr, cast_type } if *cast_type == ty => &**expr,
+        _ => return expr,
+    };
+
+    match inner {
+        // NB: a literal of another type is converted, which can round it.
+        ValueExpr::Number {
+            type_hint: Some(hint),
+            ..
+        }
+        | ValueExpr::Decimal {
+            type_hint: Some(hint),
+            ..
+        } if *hint != ty => expr,
+        inner => without_casts_to(inner, ty),
+    }
+}
+
+/// The bytes every value equal to or starting with `constant` starts with, if
+/// there is one such sequence.
+fn encode_constant<P>(constant: &Value, pointer: &P, value_type: Type) -> Option<Vec<u8>>
+where
+    P: PointerInfo,
+{
+    let mut bytes = Vec::new();
+
+    let encoded = match (constant, value_type) {
+        (Value::None, _) => false,
+        // NB: encoded by the type scanned, not the process: a 32-bit pointer
+        // in a 64-bit process is four bytes.
+        (Value::Pointer(address), Type::Pointer(width)) => {
+            bytes.resize(width.size(), 0);
+            width.encode_pointer::<P::ByteOrder>(&mut bytes, address.0)
+        }
+        // Other encodings can have several ways to write the same text.
+        (Value::String(..), Type::String(encoding)) if !encoding.is_utf8() => false,
+        // `-0.0` is equal to zero.
+        (Value::F32(value), _) if *value == 0.0 => false,
+        (Value::F64(value), _) if *value == 0.0 => false,
+        (constant, _) => constant.encode(pointer, &mut bytes),
+    };
+
+    encoded.then_some(bytes)
+}
+
+/// A special for a test which needs `expr` to be something, if `expr` is what
+/// `value` points to: that is none when `value` is null.
+fn deref_special(expr: &ValueExpr, pointer: &impl PointerInfo) -> Option<Special> {
+    match expr.reduced() {
+        ValueExpr::Deref { value } if **value == ValueExpr::Value => {
+            Some(Special::NonZero(Some(pointer.width().size())))
+        }
+        _ => None,
+    }
+}
+
+/// A special for a test which zero, null and none all fail.
+fn non_zero_special(
+    expr: &ValueExpr,
+    pointer: &impl PointerInfo,
+    value_type: Type,
+) -> Option<Special> {
+    match expr.reduced() {
+        ValueExpr::Value => Some(Special::NonZero(value_type.size())),
+        _ => deref_special(expr, pointer),
     }
 }
 
@@ -1188,14 +1227,6 @@ impl IsNan {
         Ok(TypedIsNan { expr })
     }
 
-    pub fn special(
-        &self,
-        _: &impl PointerInfo,
-        value_type: Type,
-    ) -> anyhow::Result<Option<Special>> {
-        Ok(Some(Special::NonZero(value_type.size())))
-    }
-
     fn value_type_of(&self, pointer: &impl PointerInfo, _: TypeHint) -> anyhow::Result<TypeHint> {
         self.expr
             .value_type_of(pointer, TypeHint::Implicit(Type::F32))
@@ -1253,29 +1284,6 @@ impl Not {
     ) -> anyhow::Result<TypeHint> {
         self.filter.value_type_of(pointer, cast_type)
     }
-
-    pub fn special(
-        &self,
-        pointer: &impl PointerInfo,
-        value_type: Type,
-    ) -> anyhow::Result<Option<Special>> {
-        // erase or fix specializations produced.
-        let special = match self.filter.special(pointer, value_type)? {
-            Some(special) => special,
-            None => return Ok(None),
-        };
-
-        Ok(match special {
-            Special::Bytes(bytes) => Some(Special::NotBytes(bytes)),
-            Special::NotBytes(bytes) => Some(Special::Bytes(bytes)),
-            // nb non-exact matches are unfortunately erased.
-            // Consider pointer scanning. The specialization looks for non-zero
-            // addresses and then check if those point to a valid memory region.
-            //
-            // To invert this check, we need to check _all_ addresses.
-            _ => None,
-        })
-    }
 }
 
 impl fmt::Display for Not {
@@ -1284,6 +1292,7 @@ impl fmt::Display for Not {
             FilterExpr::IsPointer(..) => write!(fmt, "is not pointer"),
             FilterExpr::IsType(is_type) => write!(fmt, "is not {}", is_type.ty),
             FilterExpr::IsNan(..) => write!(fmt, "is not nan"),
+            FilterExpr::Regex(regex) => regex.fmt_with("!~", fmt),
             other => write!(fmt, "not {}", other),
         }
     }
@@ -1361,35 +1370,35 @@ impl Regex {
         )
     }
 
-    pub fn special(&self) -> anyhow::Result<Option<Special>> {
-        if !self.regex.as_str().starts_with('^') && !self.regex.as_str().ends_with('$') {
-            return Ok(Some(Special::Regex(self.regex.clone())));
+    fn special(&self, pointer: &impl PointerInfo, value_type: Type) -> Option<Special> {
+        if !matches!(without_casts_to(&self.expr, value_type), ValueExpr::Value) {
+            return deref_special(&self.expr, pointer);
         }
 
-        let mut regex = self.regex.as_str();
-
-        if regex.starts_with('^') {
-            regex = &regex[1..];
+        match value_type {
+            Type::String(encoding) if encoding.is_utf8() => {
+                Special::text_regex(self.regex.as_str()).or(Some(Special::NonZero(None)))
+            }
+            Type::String(..) => Some(Special::NonZero(None)),
+            Type::Bytes(Some(size)) => Special::bytes_regex(self.regex.as_str(), size),
+            _ => None,
         }
+    }
 
-        if regex.ends_with('$') && !regex.ends_with("\\$") {
-            regex = &regex[..regex.len() - 1];
-        }
-
-        if let Ok(regex) = regex::bytes::Regex::new(regex) {
-            return Ok(Some(Special::Regex(regex)));
-        }
-
-        match self.expr.reduced() {
-            ValueExpr::Value => Ok(Some(Special::NonZero(None))),
-            _ => Ok(None),
-        }
+    fn fmt_with(&self, op: &str, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            fmt,
+            "{} {} {}",
+            self.expr,
+            op,
+            EscapeString(self.regex.as_str())
+        )
     }
 }
 
 impl fmt::Display for Regex {
     fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(fmt, "is none")
+        self.fmt_with("~", fmt)
     }
 }
 
@@ -1652,6 +1661,43 @@ mod tests {
             expr = F::Not(Box::new(F::Regex(V::Value, V::String("foobar".into())))),
             special = (None, Type::String(Default::default()))
         };
+        Ok(())
+    }
+
+    /// Only casts which change nothing are seen through.
+    #[test]
+    fn test_special_casts() -> anyhow::Result<()> {
+        for (filter, exact) in [
+            ("value as f32 == 1.5", true),
+            ("value == 1.5f32 as f32", true),
+            ("value == 1.5f64 as f32", false),
+            ("value as f64 == 1.5", false),
+        ] {
+            let process = FakeProcess::new();
+            let expr = parse(filter)?.into_filter(&process)?;
+            let special = expr.special(&process, Type::F32)?;
+            assert_eq!(exact, special.is_some(), "{filter}: {special:?}");
+        }
+
+        Ok(())
+    }
+
+    /// A regular expression is displayed as it is written in a filter.
+    #[test]
+    fn test_regex_display() -> anyhow::Result<()> {
+        for filter in [
+            r#"value ~ "^foo\\bar\"\\d+$""#,
+            r#"value !~ "(?i)foo""#,
+            r#"*((&value) + (16)) as string ~ "wind""#,
+            r#"*(value as u64) as string !~ "wind""#,
+            r#"value == 908 and value as string ~ "wind""#,
+        ] {
+            let expr = parse(filter)?.into_filter(&FakeProcess::new())?;
+            // NB: the encoding of a string is displayed.
+            assert_eq!(filter, expr.to_string().replace("/UTF-8", ""));
+            assert_eq!(parse(filter)?, parse(&expr.to_string())?);
+        }
+
         Ok(())
     }
 }

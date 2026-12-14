@@ -1250,6 +1250,278 @@ mod tests {
         }
     }
 
+    /// Memory for [`prefilters_keep_every_match`]: texts, pointers and floats
+    /// among zeros, ending with what values in the first 2048 bytes can reach.
+    #[repr(align(16))]
+    struct Mixed([u8; 2048 + 512]);
+
+    impl Mixed {
+        fn new() -> Box<Self> {
+            let mut memory = Box::new(Self([0; 2048 + 512]));
+            let base = memory.0.as_ptr() as u64;
+
+            let mut put = |at: usize, bytes: &[u8]| {
+                memory.0[at..at + bytes.len()].copy_from_slice(bytes);
+            };
+
+            for (at, value) in [(16, 5u64), (24, 908), (32, 0x1_0000_0000), (48, 5 << 40)] {
+                put(at, &value.to_ne_bytes());
+            }
+
+            // A record with a number and a text next to it.
+            put(64, &908u32.to_ne_bytes());
+            put(80, b"Rincewind\0");
+
+            for (at, text) in [
+                (128, &b"the wizard Rincewind ran"[..]),
+                (160, b"RINCEWIND"),
+                (177, b"foo\xffbar"),
+                (190, b"\xef\xbb\xbfRincewind"),
+                (210, b"\xe6\x97\xa5\xe6\x9c\xac"),
+                // NB: across the chunk boundaries the test uses.
+                (250, b"Rincewind"),
+                (1020, b"a wizard named Rincewind"),
+            ] {
+                put(at, text);
+            }
+
+            // A text longer than what a text is read up to.
+            put(1100, &[b'x'; 300]);
+            put(1390, b"Rincewind");
+
+            for (at, value) in [
+                (1440, -0.0f32),
+                (1444, f32::NAN),
+                (1448, 1.5),
+                (1452, 1e-40),
+            ] {
+                put(at, &value.to_ne_bytes());
+            }
+
+            for (at, value) in [(1472, -0.0f64), (1480, f64::NAN), (1488, 0.1)] {
+                put(at, &value.to_ne_bytes());
+            }
+
+            // Pointers to the record, to its text and to zeros, and one only
+            // the high half of which isn't zero.
+            for (at, value) in [
+                (1504, base + 64),
+                (1512, base + 80),
+                (1520, base),
+                (1528, 7 << 32),
+            ] {
+                put(at, &value.to_ne_bytes());
+            }
+
+            // Valid UTF-16 without a null byte.
+            put(1600, &[0xe5, 0x65, 0x2c, 0x67]);
+            put(1700, &[1, 2, 3, 0, 0, 0, 0, 0]);
+            memory
+        }
+    }
+
+    /// Scanning with the special of a filter, or with its specialized scanner,
+    /// finds the same values as testing every value does.
+    #[test]
+    fn prefilters_keep_every_match() {
+        use crate::filter_expr::ast::FilterExpr as Ast;
+
+        let handle = ProcessHandle::open(std::process::id()).unwrap().unwrap();
+        let memory = Mixed::new();
+        let data = &memory.0[..2048];
+
+        let string = Type::String(Default::default());
+        let utf16 = Type::String("utf-16le".parse().unwrap());
+        let pointer = Type::Pointer(PointerWidth::Pointer64);
+        let pointer32 = Type::Pointer(PointerWidth::Pointer32);
+
+        let numbers = &[Type::U16, Type::U32, Type::I32, Type::U64, Type::I128][..];
+        let floats = &[Type::F32, Type::F64][..];
+        let pointers = &[pointer, pointer32][..];
+        let strings = &[string, utf16][..];
+        let bytes = &[8, 4, 3].map(|size| Type::Bytes(Some(size)))[..];
+
+        // NB: the flag tells if the filter finds something for some type.
+        let cases = [
+            (numbers, "value == 5", true),
+            (numbers, "5 == value", true),
+            (numbers, "value == 0", true),
+            (numbers, "value != 0", true),
+            (numbers, "value != 5", true),
+            (numbers, "value >= 5", true),
+            (numbers, "value <= 5", true),
+            (numbers, "0 < value", true),
+            (numbers, "0 <= value", true),
+            (numbers, "value == value * 2", true),
+            (numbers, "value == value", true),
+            (numbers, "value as u64 == 5", true),
+            (numbers, "value as f32 == 4294967295.0", true),
+            (numbers, "value as f32 == 4294967296.0", true),
+            (numbers, "&value is pointer", true),
+            (numbers, "&value as u64 > 0", true),
+            (numbers, "*value as u32 == 908", true),
+            (numbers, "*value as u32 != 5", true),
+            (numbers, "*value as string != \"foo\"", true),
+            (numbers, "*value as string ~ \"wind\"", true),
+            (numbers, "*(&value + 16) as string ~ \"wind\"", true),
+            (numbers, "*(&value + 16) as string ~ \"^Rince\"", true),
+            (numbers, "*(&value + 16) as string == \"Rincewind\"", true),
+            (numbers, "value is none", false),
+            (numbers, "value is not none", true),
+            (numbers, "last is none", true),
+            (floats, "value == 0", true),
+            (floats, "value == 0.0", true),
+            (floats, "value != 0.0", true),
+            (floats, "value == 0.1", true),
+            (floats, "value == 1.5", true),
+            (floats, "value as f32 == 0.1", true),
+            (floats, "value >= 0.0", true),
+            (floats, "value > 0.0", true),
+            (floats, "value < 0.0", true),
+            (floats, "value is nan", true),
+            (floats, "value is not nan", true),
+            (floats, "value / value is nan", true),
+            (pointers, "value == 5", true),
+            (pointers, "value == 0", true),
+            (pointers, "value != 0", true),
+            (pointers, "value is pointer", true),
+            (pointers, "value is not pointer", true),
+            (pointers, "*value == 0u32", true),
+            (pointers, "*value == 908u32", true),
+            (pointers, "*value is pointer", false),
+            (strings, "value == \"Rincewind\"", true),
+            (strings, "value == \"\u{65e5}\u{672c}\"", true),
+            (strings, "value != \"Rincewind\"", true),
+            (strings, "value != \"\"", true),
+            (strings, "value ^ \"Rince\"", true),
+            (strings, "value ^ \"\"", true),
+            (strings, "value > \"S\"", true),
+            (strings, "value ~ \"\u{672c}\"", true),
+            (strings, "value ~ \"\"", true),
+            (strings, "value ~ \"wind\"", true),
+            (strings, "value ~ \"wind$\"", true),
+            (strings, "value ~ \"^Rince\"", true),
+            (strings, "value ~ \"^Rincewind$\"", true),
+            (strings, "value ~ \"(?i)^rincewind$\"", true),
+            (strings, "value ~ \"(?i)rincewind\"", true),
+            (strings, "value ~ \"(?m)^Rince\"", true),
+            (strings, "value ~ \"^(?:the|Rince).*wind\"", true),
+            (strings, "value ~ \"^wizard|^Rince\"", true),
+            (strings, "value ~ \"foo$\"", true),
+            (strings, "value ~ \"\\\\bRincewind\\\\b\"", true),
+            (strings, "value ~ \"\\\\Boo\"", true),
+            (strings, "value !~ \"wind\"", true),
+            (strings, "value ~ \"wizard\" and value ~ \"wind$\"", true),
+            (strings, "value ~ \"^wizard\" or value ^ \"foo\"", true),
+            (strings, "value ~ \"wind\" and value !~ \"wizard\"", true),
+            (bytes, "value ^ {52 69 6e 63}", true),
+            (bytes, "value ^ \"Rin\"", true),
+            (bytes, "value ^ \"\"", true),
+            (bytes, "value == {01 02 03}", true),
+            (bytes, "value == {01 02 03 00 00 00 00 00}", true),
+            (bytes, "value == {00}", true),
+            (bytes, "value != {00}", true),
+            (bytes, "value != \"\"", true),
+            (bytes, "value ~ \"wind\"", true),
+            (bytes, "value ~ \"^Rin\"", true),
+            (bytes, "value ~ \"in\"", true),
+            (
+                numbers,
+                "value == 908 and *(&value + 16) as string ~ \"wind\"",
+                true,
+            ),
+            (
+                numbers,
+                "value == 908 and *(&value + 16) as string ~ \"^Rince\"",
+                true,
+            ),
+            (
+                numbers,
+                "value == 5 or *(&value + 16) as string ~ \"wind\"",
+                true,
+            ),
+            (numbers, "value == 5 or value == 0", true),
+            (numbers, "value != 0 and (value == 5 or value > 900)", true),
+            (floats, "value == 0.0 and value is not nan", true),
+            (floats, "value == 0.0 or value is nan", true),
+            (
+                floats,
+                "value == 0.00000000000000000000000000000000000000000000000001 or value is nan",
+                true,
+            ),
+        ];
+
+        let mut failures = Vec::new();
+
+        for (types, filter, finds) in cases {
+            let mut found = false;
+
+            for &ty in types {
+                let ast = crate::filter_expr::parser::parse_filter(filter).unwrap();
+
+                // NB: filter text can't negate everything, so negate the tree.
+                for (negated, ast) in [(false, ast.clone()), (true, Ast::Not(Box::new(ast)))] {
+                    let expr = ast.into_filter(&handle).unwrap();
+
+                    // Some literals don't fit some of the types.
+                    let Ok(typed) = expr.type_check(&handle, Type::None, Type::None, ty) else {
+                        continue;
+                    };
+
+                    let special = expr.special(&handle, ty).unwrap();
+
+                    let align = ty.alignment(&handle).unwrap();
+
+                    for alignment in [Some(align), None] {
+                        let specialized = expr.scanner(alignment, &handle, ty).unwrap();
+                        let step = alignment.unwrap_or(1);
+                        let generic = DefaultScanner::new(typed.clone(), None, alignment, step, ty);
+                        let skipping = DefaultScanner::new(
+                            typed.clone(),
+                            special.as_ref(),
+                            alignment,
+                            step,
+                            ty,
+                        );
+
+                        let mut scanners = vec![("special", &skipping as &dyn Scanner)];
+
+                        if let Some(specialized) = specialized.as_deref() {
+                            scanners.push(("specialized scanner", specialized));
+                        }
+
+                        for chunk_size in [2048, 1024, 256, 16] {
+                            let expected = scan(&handle, &generic, data, chunk_size, ty);
+                            found |= !negated && !expected.is_empty();
+
+                            for (name, scanner) in &scanners {
+                                let actual = scan(&handle, *scanner, data, chunk_size, ty);
+
+                                // NB: compared as text, since NaN isn't equal
+                                // to itself.
+                                if actual != expected {
+                                    failures.push(format!(
+                                        "`{filter}`, negated: {negated}, {name} on {ty}, \
+                                         alignment {alignment:?}, chunks of {chunk_size}: \
+                                         {} expected, {} found",
+                                        expected.len(),
+                                        actual.len(),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if found != finds {
+                failures.push(format!("`{filter}` finds something: {found}"));
+            }
+        }
+
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
     /// The compare scanner finds the same values as the generic path does
     /// without a special, for each comparison and for ranges, on signed,
     /// unsigned and floating point types, aligned and unaligned, with values

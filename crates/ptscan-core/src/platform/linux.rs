@@ -2167,6 +2167,28 @@ mod tests {
         assert!(found.all_truncated);
     }
 
+    #[test]
+    fn backreference_scan_keeps_to_max_depth() {
+        let holder = Holder::spawn();
+        let mut handle = holder.handle();
+        handle.refresh_modules().unwrap();
+
+        let pointers = graph_pointers(&holder);
+        let needle = holder.heap_graph + 20 * 8;
+
+        for max_depth in 1..=6 {
+            let found = pointer_paths(&handle, &pointers, needle, max_depth, 0x18, usize::MAX);
+            let longest = found.all.iter().map(|(_, offsets)| offsets.len()).max();
+            assert_eq!(longest, Some(max_depth));
+
+            // Paths that are too long do not count against the most paths.
+            let max_paths = found.all.len();
+            let capped = pointer_paths(&handle, &pointers, needle, max_depth, 0x18, max_paths);
+            assert_eq!(capped.all, found.all);
+            assert!(!capped.all_truncated);
+        }
+    }
+
     /// A fixed graph of pointers between [`GRAPH_WORDS`] words in the image
     /// and as many on the heap, each pointing up to three words below a
     /// word, with many ways to reach each word.
@@ -2230,10 +2252,11 @@ mod tests {
         }
 
         // Captured from the scan as of e5ae649, which stored every
-        // alternative path during the initial scan.
+        // alternative path during the initial scan, without the paths longer
+        // than the depth.
         assert_eq!(
             (found.scanned.len(), found.all.len(), hash),
-            (32, 412, 16664696828504641264),
+            (32, 160, 12699283832929812105),
             "{:x?}",
             found.all
         );

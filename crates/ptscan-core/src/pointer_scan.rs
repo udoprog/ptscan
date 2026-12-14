@@ -89,6 +89,7 @@ pub struct PointerScan<'a> {
     expanded: Vec<(Address, u32)>,
     pub visited_count: usize,
     pub max_offset: Size,
+    /// Most pointers followed in one path.
     pub max_depth: usize,
     /// Most paths stored in the results passed to the scans.
     pub max_paths: usize,
@@ -271,17 +272,24 @@ impl<'a> PointerScan<'a> {
     ///
     /// These are the pointers looked at by the scan that the pointer at
     /// `address` points within [`Self::max_offset`] below, except the first,
-    /// which is the one it was reached from first. `by_address` holds
-    /// indexes into [`Self::expanded`] sorted by address, and `found` is
-    /// scratch space.
+    /// which is the one it was reached from first. Those that make a path
+    /// longer than [`Self::max_depth`] when `depth` offsets come before the
+    /// pointer are left out. `by_address` holds indexes into
+    /// [`Self::expanded`] sorted by address, and `found` is scratch space.
     fn alternatives(
         &self,
         by_address: &[(Address, usize)],
         address: Address,
+        depth: usize,
         found: &mut Vec<usize>,
         alternatives: &mut Vec<Alternative>,
     ) {
         alternatives.clear();
+
+        // What is left for the path of an alternative's parent.
+        let Some(left) = self.max_depth.checked_sub(depth.saturating_add(1)) else {
+            return;
+        };
 
         let Some(to) = self.follow(address) else {
             return;
@@ -302,6 +310,10 @@ impl<'a> PointerScan<'a> {
 
         for &index in found.iter().skip(1) {
             if let Some(&(n, parent)) = self.expanded.get(index) {
+                if path_len(&self.nodes, parent) > left {
+                    continue;
+                }
+
                 alternatives.push(Alternative {
                     parent,
                     offset: n.offset_of(to),
@@ -331,7 +343,7 @@ impl<'a> PointerScan<'a> {
 
         while !self.cancel.test() {
             if self.visited.contains_key(&address) {
-                self.alternatives(by_address, address, found, alternatives);
+                self.alternatives(by_address, address, path.len(), found, alternatives);
                 f(&path, alternatives);
             }
 

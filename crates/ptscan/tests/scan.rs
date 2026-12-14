@@ -218,9 +218,9 @@ mod linux {
     static HELD_POINTER: AtomicUsize = AtomicUsize::new(1);
 
     /// Run in a re-executed test binary by [`Holder::spawn`]: holds `HELD` on the
-    /// heap, points `HELD_POINTER` at it and prints its address, then on each line of stdin either stores
-    /// `CHANGED` in it (`change`), loads `LIBRARY` (`load`) or prints the value
-    /// it now holds (`read`).
+    /// heap, points `HELD_POINTER` at it and prints the addresses of both, then
+    /// on each line of stdin either stores `CHANGED` in it (`change`), loads
+    /// `LIBRARY` (`load`) or prints the value it now holds (`read`).
     #[test]
     fn hold_value_child() {
         if std::env::var_os(HOLD_ENV).is_none() {
@@ -230,6 +230,7 @@ mod linux {
         let mut value = Box::new(std::hint::black_box(HELD));
         let address = &*value as *const u64 as usize;
         HELD_POINTER.store(address, Ordering::SeqCst);
+        println!("pointer {:x}", HELD_POINTER.as_ptr() as usize);
         println!("held {address:x}");
         std::io::stdout().flush().unwrap();
 
@@ -262,6 +263,8 @@ mod linux {
         child: Child,
         stdin: ChildStdin,
         stdout: BufReader<std::process::ChildStdout>,
+        /// The address of `HELD_POINTER`.
+        pointer: u64,
         address: u64,
     }
 
@@ -282,6 +285,8 @@ mod linux {
 
             let stdin = child.stdin.take().unwrap();
             let mut stdout = BufReader::new(child.stdout.take().unwrap());
+            let pointer = read_until(&mut stdout, "pointer ");
+            let pointer = u64::from_str_radix(&pointer, 16).unwrap();
             let address = read_until(&mut stdout, "held ");
             let address = u64::from_str_radix(&address, 16).unwrap();
 
@@ -289,6 +294,7 @@ mod linux {
                 child,
                 stdin,
                 stdout,
+                pointer,
                 address,
             }
         }
@@ -501,6 +507,103 @@ mod linux {
         page.results
             .into_iter()
             .find(|r| r.address == holder.address)
+    }
+
+    fn request_value(filter: &str, value: &str) -> api::ScanRequest {
+        api::ScanRequest {
+            value: value.into(),
+            ..request(filter)
+        }
+    }
+
+    async fn result_at(handle: &Handle, address: u64) -> api::ScanResult {
+        let page = results(handle).await;
+        assert_eq!(page.error, None);
+        page.results
+            .into_iter()
+            .find(|r| r.address == address)
+            .expect("address in results")
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn value_expression_has_its_own_type() {
+        let mut holder = Holder::spawn();
+        let handle = connect(server().await).await;
+        let mut changes = handle.on_broadcast::<api::ScanStateChanged>();
+        attach(&handle, holder.child.id()).await;
+
+        let request = request_value(
+            &format!("value is pointer and *value as u64 == {HELD}u64"),
+            "*value as u64",
+        );
+        let response = scan_with(
+            &handle,
+            api::ScanRequest {
+                modules_only: true,
+                ..request
+            },
+        )
+        .await;
+        assert_eq!(response, api::ScanResponse::default());
+        finished(&mut changes, 1).await;
+
+        let result = result_at(&handle, holder.pointer).await;
+        assert_eq!(result.value_type, "pointer");
+        assert_eq!(result.last, format!("0x{:X}", holder.address));
+        assert_eq!(result.current, HELD.to_string());
+
+        holder.change();
+        let result = result_at(&handle, holder.pointer).await;
+        assert_eq!(result.current, CHANGED.to_string());
+
+        let response = scan_with(
+            &handle,
+            request_value("value is pointer", "*(value + 4) as u32"),
+        )
+        .await;
+        assert_eq!(response, api::ScanResponse::default());
+        finished(&mut changes, 2).await;
+
+        let result = result_at(&handle, holder.pointer).await;
+        assert_eq!(result.current, (CHANGED >> 32).to_string());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn value_expression_uses_last_and_initial() {
+        let mut holder = Holder::spawn();
+        let handle = connect(server().await).await;
+        let mut changes = handle.on_broadcast::<api::ScanStateChanged>();
+        attach(&handle, holder.child.id()).await;
+
+        let request = request_value(&format!("value == {HELD}u64"), "value - last");
+        let response = scan_with(&handle, request).await;
+        assert_eq!(response, api::ScanResponse::default());
+        finished(&mut changes, 1).await;
+        assert_eq!(result_at(&handle, holder.address).await.current, "0");
+
+        holder.change();
+        let result = result_at(&handle, holder.address).await;
+        assert_eq!(result.last, HELD.to_string());
+        assert_eq!(result.current, (CHANGED - HELD).to_string());
+
+        let changed = format!("value == {CHANGED}u64");
+
+        for (generations, value, expected) in [
+            (2, "value - initial", (CHANGED - HELD).to_string()),
+            (3, "last - value", "0".to_owned()),
+            (4, "initial", HELD.to_string()),
+            // Negative, which an unsigned type has no value for.
+            (5, "initial - value", "none".to_owned()),
+            (6, "*(&value + 4) as u32", (CHANGED >> 32).to_string()),
+        ] {
+            let response = scan_with(&handle, request_value(&changed, value)).await;
+            assert_eq!(response, api::ScanResponse::default());
+            finished(&mut changes, generations).await;
+
+            let result = result_at(&handle, holder.address).await;
+            assert_eq!(result.last, CHANGED.to_string());
+            assert_eq!(result.current, expected, "{value}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

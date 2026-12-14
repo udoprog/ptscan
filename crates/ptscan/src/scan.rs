@@ -6,9 +6,9 @@ use std::time::Instant;
 
 use anyhow::{Context as _, Result, anyhow};
 use ptscan_core::{
-    Address, Addresses, BitSet, FilterExpr, InitialScanConfig, PortablePointer, Process,
-    ProcessHandle, Proxy as _, ScanContext, ScanResults, Size, Token, TypeHint, Value, ValueExpr,
-    Values,
+    Address, BitSet, FilterExpr, InitialScanConfig, PortablePointer, Process, ProcessHandle,
+    Proxy as _, ScanContext, ScanResults, Size, Token, Type, TypeHint, Value, ValueExpr,
+    ValueHolder, ValueRef,
 };
 use tokio::sync::watch;
 
@@ -24,6 +24,39 @@ struct Generation {
 impl Generation {
     fn bytes(&self) -> usize {
         self.results.bytes()
+    }
+}
+
+/// A result on a page, whose current value is that of the value expression.
+struct Row {
+    address: Address,
+    value_type: Type,
+    initial: Value,
+    last: Value,
+    current: Value,
+}
+
+impl ValueHolder for Row {
+    type Pointer = Address;
+
+    fn pointer(&self) -> &Address {
+        &self.address
+    }
+
+    fn value_type(&self) -> Type {
+        self.value_type
+    }
+
+    fn initial(&self) -> ValueRef<'_> {
+        self.initial.as_ref()
+    }
+
+    fn last(&self) -> ValueRef<'_> {
+        self.last.as_ref()
+    }
+
+    fn insert(&mut self, value: Value) {
+        self.current = value;
     }
 }
 
@@ -466,59 +499,48 @@ impl Shared {
         let handle = read(&handle);
         let last_type = generation.results.last().ty();
 
-        let mut addresses = Addresses::new(handle.process.pointer_width);
-        let mut current = Values::new(last_type);
-
         let page = generation
             .results
             .addresses()
             .iter_from(start)
             .take(end.saturating_sub(start));
 
-        for (index, address) in (start..end).zip(page) {
-            let Some(value) = generation.results.last().get(index) else {
-                break;
-            };
+        let mut rows = (start..end)
+            .zip(page)
+            .map_while(|(index, address)| {
+                let last = generation.results.last().get(index)?;
 
-            addresses.push(address);
-            current.push(value);
-        }
-
-        let value_type = generation
-            .value
-            .value_type_of(&*handle, TypeHint::NoHint)?
-            .option()
-            .unwrap_or(last_type)
-            .unsize(last_type);
-
-        if value_type != current.ty() {
-            current.convert_in_place(&*handle, value_type);
-        }
+                Some(Row {
+                    address,
+                    value_type: last_type,
+                    initial: generation.results.initial().get(index)?,
+                    current: last.clone(),
+                    last,
+                })
+            })
+            .collect::<Vec<_>>();
 
         let error = handle
-            .refresh_values(
+            .refresh_dynamic_values(
                 ScanContext::new(&self.pool, None, NoProgress),
-                &addresses,
-                &mut current,
+                &mut rows,
                 &generation.value,
             )
             .err()
             .map(|e| format!("{e:#}"));
 
-        let results = (start..end)
-            .zip(addresses.iter_copied())
-            .filter_map(|(index, address)| {
-                let last = generation.results.last().get(index)?;
-                let current = current.get(index.checked_sub(start)?)?;
-                let pointer = PortablePointer::from(handle.address_to_portable_base(address));
+        let results = rows
+            .into_iter()
+            .map(|row| {
+                let pointer = PortablePointer::from(handle.address_to_portable_base(row.address));
 
-                Some(api::ScanResult {
-                    address: address.into(),
+                api::ScanResult {
+                    address: row.address.into(),
                     pointer: pointer.to_string(),
-                    value_type: last_type.to_string(),
-                    last: last.to_string(),
-                    current: current.to_string(),
-                })
+                    value_type: row.value_type.to_string(),
+                    last: row.last.to_string(),
+                    current: row.current.to_string(),
+                }
             })
             .collect();
 

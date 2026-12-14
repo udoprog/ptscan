@@ -325,11 +325,14 @@ pub trait ValueHolder {
     /// Access the address of the value.
     fn pointer(&self) -> &Self::Pointer;
 
-    /// The type of the last value.
+    /// The type of the initial and last value.
     fn value_type(&self) -> Type;
 
-    /// Get information on last value.
-    fn value(&self) -> ValueRef<'_>;
+    /// The initial value, which is what `initial` is in an expression.
+    fn initial(&self) -> ValueRef<'_>;
+
+    /// The last value, which is what `last` is in an expression.
+    fn last(&self) -> ValueRef<'_>;
 
     /// Insert an updated value into the holder.
     fn insert(&mut self, value: Value);
@@ -1272,87 +1275,8 @@ impl ProcessHandle {
         Ok(())
     }
 
-    /// Refresh a given set of existing values without a filter.
-    pub fn refresh_values(
-        &self,
-        ctx: ScanContext<'_, impl ScanProgress + Send>,
-        addresses: &Addresses,
-        values: &mut Values,
-        expr: &ValueExpr,
-    ) -> anyhow::Result<()> {
-        let ScanContext {
-            pool: thread_pool,
-            cancel,
-            progress,
-        } = ctx;
-        let cancel = &*cancel;
-
-        if addresses.is_empty() {
-            return Ok(());
-        }
-
-        if addresses.len() != values.len() {
-            bail!(
-                "argument length mismatch, addresses ({}) != values ({})",
-                addresses.len(),
-                values.len()
-            );
-        }
-
-        let mut last_error = None;
-        let mut reporter =
-            ProgressReporter::new(progress, addresses.len(), cancel, &mut last_error);
-
-        let expr_type = expr
-            .type_of(
-                self,
-                TypeHint::Explicit(Type::None),
-                TypeHint::Explicit(Type::None),
-                TypeHint::Explicit(values.ty()),
-                TypeHint::NoHint,
-            )?
-            .ok_or_else(|| Error::TypeInference(expr.clone()))?;
-
-        let expr = expr.type_check(self, Type::None, Type::None, values.ty(), expr_type)?;
-        let expr = &expr;
-        let values = &*values;
-
-        run_chunks(
-            thread_pool,
-            cancel,
-            &mut reporter,
-            addresses.len(),
-            |range| {
-                let mut count = 0u64;
-
-                for index in range {
-                    // Safety: the chunks are disjoint, so no other mutator to
-                    // this value exists.
-                    let (Some(address), Some(mut value)) = (addresses.get(index), unsafe {
-                        values.get_mutator_unsafe(index)
-                    }) else {
-                        bail!("missing value at index {}", index);
-                    };
-
-                    let mut proxy = self.address_proxy(&address);
-                    let new_value = expr.eval(ValueRef::None, value.read().as_ref(), &mut proxy)?;
-                    value.write(new_value);
-                    count = count.saturating_add(1);
-                }
-
-                Ok((count, Vec::new()))
-            },
-            |_| (),
-        );
-
-        if let Some(e) = last_error {
-            return Err(e);
-        }
-
-        Ok(())
-    }
-
-    /// Refresh a dynamic collection of values in-place.
+    /// Evaluate `expr` for each of the given values and insert the result,
+    /// which has the type of the expression, or is none.
     pub fn refresh_dynamic_values<V>(
         &self,
         ctx: ScanContext<'_, impl ScanProgress + Send>,
@@ -1389,14 +1313,14 @@ impl ProcessHandle {
             let expr_type = expr
                 .type_of(
                     self,
-                    TypeHint::Explicit(Type::None),
-                    TypeHint::Explicit(Type::None),
+                    TypeHint::Explicit(value_type),
+                    TypeHint::Explicit(value_type),
                     TypeHint::Explicit(value_type),
                     TypeHint::NoHint,
                 )?
                 .ok_or_else(|| Error::TypeInference(expr.clone()))?;
 
-            let typed = expr.type_check(self, Type::None, Type::None, value_type, expr_type)?;
+            let typed = expr.type_check(self, value_type, value_type, value_type, expr_type)?;
             exprs.insert(value_type, typed);
         }
 
@@ -1424,7 +1348,7 @@ impl ProcessHandle {
 
                                     let new_value = {
                                         let mut proxy = self.address_proxy(value.pointer());
-                                        expr.eval(ValueRef::None, ValueRef::None, &mut proxy)?
+                                        expr.eval(value.initial(), value.last(), &mut proxy)?
                                     };
 
                                     value.insert(new_value);

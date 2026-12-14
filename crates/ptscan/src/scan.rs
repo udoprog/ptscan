@@ -534,7 +534,15 @@ impl Shared {
                 &generation.value,
             )
             .err()
-            .map(|e| format!("{e:#}"));
+            .map(|e| value_error_message(&generation.value, &e));
+
+        // Some rows may have been evaluated before the failure, and the rest
+        // still hold their last value.
+        if error.is_some() {
+            for row in &mut rows {
+                row.current = Value::None;
+            }
+        }
 
         // What writing to a result replaces, which `current` is not if there is
         // a value expression.
@@ -570,6 +578,16 @@ impl Shared {
             results,
             error,
         })
+    }
+}
+
+/// Why the value expression could not be evaluated for the results.
+fn value_error_message(expr: &ValueExpr, error: &anyhow::Error) -> String {
+    match error.downcast_ref() {
+        Some(ptscan_core::Error::TypeInference(..)) => format!(
+            "Value `{expr}` failed: its type is unknown, name one with `as`, such as `*value as u32`"
+        ),
+        _ => format!("Value `{expr}` failed: {error:#}"),
     }
 }
 

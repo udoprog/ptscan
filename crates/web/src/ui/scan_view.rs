@@ -644,7 +644,8 @@ impl Component for ScanView {
             .enumerate()
             .map(|(index, result)| {
                 let address = result.address;
-                let changed = result.current != result.last;
+                // Without a value there is nothing to compare.
+                let changed = self.page_error.is_none() && result.current != result.last;
                 let class = classes!(
                     sockel::class::TABLE_ROW,
                     class::ROW,
@@ -693,6 +694,13 @@ impl Component for ScanView {
                 <TableCell head=true>{"Current"}</TableCell>
             </>
         };
+
+        // Without rows the table says it instead.
+        let page_error = self
+            .page_error
+            .clone()
+            .filter(|_| !self.results.is_empty())
+            .map(|text| html! { <StatusLine tone={StatusTone::Danger} {text} /> });
 
         let empty = self
             .results
@@ -782,6 +790,7 @@ impl Component for ScanView {
                     </FormRows>
                 </form>
                 {self.status()}
+                {for page_error}
                 <PaneBar label="Scan results">
                     <Pager {page} {pages} label="Scan result pages" titles=true
                         counts={PagerCounts::new(total, PAGE as usize)}

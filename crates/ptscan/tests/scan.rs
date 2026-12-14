@@ -571,6 +571,43 @@ mod linux {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn failing_value_expression_is_reported_with_the_results() {
+        let holder = Holder::spawn();
+        let handle = connect(server().await).await;
+        let mut changes = handle.on_broadcast::<api::ScanStateChanged>();
+        attach(&handle, holder.child.id()).await;
+
+        let response = scan_with(
+            &handle,
+            api::ScanRequest {
+                modules_only: true,
+                ..request(&format!("value is pointer and *value as u64 == {HELD}u64"))
+            },
+        )
+        .await;
+        assert_eq!(response, api::ScanResponse::default());
+        finished(&mut changes, 1).await;
+
+        let response = scan_with(&handle, request_value("value is pointer", "*value")).await;
+        assert_eq!(response, api::ScanResponse::default());
+        finished(&mut changes, 2).await;
+
+        let page = results(&handle).await;
+        let error = page.error.expect("error in response");
+        assert!(error.contains("`*value`"), "{error}");
+        assert!(error.contains("*value as u32"), "{error}");
+        assert!(!page.results.is_empty());
+        assert!(page.results.iter().all(|r| r.current == "none"));
+
+        let response = scan_with(&handle, request("value is pointer")).await;
+        assert_eq!(response, api::ScanResponse::default());
+        finished(&mut changes, 3).await;
+
+        let result = result_at(&handle, holder.pointer).await;
+        assert_eq!(result.current, result.last);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn value_expression_uses_last_and_initial() {
         let mut holder = Holder::spawn();
         let handle = connect(server().await).await;

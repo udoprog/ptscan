@@ -28,6 +28,8 @@ macro_rules! numeric_op {
     (@a $a:ident $op:tt $b:ident, $checked_op:ident, {$([$variant:ident, $ty:ty]),*}) => {
         match ($a, $b) {
             $((Self::$variant(lhs), Self::$variant(rhs)) => lhs.$checked_op(rhs).map(Self::$variant),)*
+            (Self::F32(lhs), Self::F32(rhs)) => Some(Self::F32(lhs $op rhs)),
+            (Self::F64(lhs), Self::F64(rhs)) => Some(Self::F64(lhs $op rhs)),
             (Self::None, _) | (_, Self::None) => None,
             (lhs, rhs) => bail!("bad operation: {} {} {}", lhs, stringify!($op), rhs),
         }
@@ -393,12 +395,12 @@ impl Value {
 
     pub fn checked_mul(self, rhs: Value) -> anyhow::Result<Option<Value>> {
         let lhs = self;
-        Ok(numeric_op!(lhs - rhs, checked_mul))
+        Ok(numeric_op!(lhs * rhs, checked_mul))
     }
 
     pub fn checked_div(self, rhs: Value) -> anyhow::Result<Option<Value>> {
         let lhs = self;
-        Ok(numeric_op!(lhs - rhs, checked_div))
+        Ok(numeric_op!(lhs / rhs, checked_div))
     }
 }
 
@@ -539,6 +541,64 @@ impl cmp::PartialEq<Value> for ValueRef<'_> {
             (Self::String(lhs), Value::String(rhs)) => *lhs == rhs.as_str(),
             (Self::Bytes(lhs), Value::Bytes(rhs)) => *lhs == rhs.as_slice(),
             _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Value;
+
+    #[test]
+    fn test_float_arithmetic() -> anyhow::Result<()> {
+        macro_rules! check {
+            ($variant:ident) => {{
+                let a = Value::$variant(6.0);
+                let b = Value::$variant(1.5);
+                let zero = Value::$variant(0.0);
+
+                let add = a.clone().checked_add(b.clone())?;
+                assert_eq!(add, Some(Value::$variant(7.5)));
+                let sub = a.clone().checked_sub(b.clone())?;
+                assert_eq!(sub, Some(Value::$variant(4.5)));
+                let mul = a.clone().checked_mul(b.clone())?;
+                assert_eq!(mul, Some(Value::$variant(9.0)));
+                let div = a.clone().checked_div(b)?;
+                assert_eq!(div, Some(Value::$variant(4.0)));
+
+                let inf = a.checked_div(zero.clone())?;
+                assert!(matches!(inf, Some(Value::$variant(v)) if v.is_infinite()));
+                let nan = zero.clone().checked_div(zero)?;
+                assert!(matches!(nan, Some(Value::$variant(v)) if v.is_nan()));
+            }};
+        }
+
+        check!(F32);
+        check!(F64);
+        Ok(())
+    }
+
+    #[test]
+    fn test_integer_arithmetic_is_checked() -> anyhow::Result<()> {
+        assert_eq!(Value::U8(255).checked_add(Value::U8(1))?, None);
+        assert_eq!(Value::U8(0).checked_sub(Value::U8(1))?, None);
+        assert_eq!(Value::U8(16).checked_mul(Value::U8(16))?, None);
+        assert_eq!(Value::U8(1).checked_div(Value::U8(0))?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn test_mismatched_types_name_the_operator() {
+        let cases = [
+            (Value::checked_add as fn(_, _) -> _, "+"),
+            (Value::checked_sub, "-"),
+            (Value::checked_mul, "*"),
+            (Value::checked_div, "/"),
+        ];
+
+        for (apply, op) in cases {
+            let error = apply(Value::F32(1.0), Value::U32(2)).map_err(|e| e.to_string());
+            assert_eq!(error, Err(format!("bad operation: 1 {op} 2")));
         }
     }
 }

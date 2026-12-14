@@ -1799,7 +1799,7 @@ dependencies = [
 
 [[package]]
 name = "ptscan"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "anyhow",
  "api",
@@ -1822,7 +1822,7 @@ dependencies = [
 
 [[package]]
 name = "ptscan-core"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "anyhow",
  "bigdecimal",

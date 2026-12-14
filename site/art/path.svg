@@ -1,0 +1,69 @@
+<svg viewBox="0 0 640 360" role="img" aria-label="Memory, before and after a restart. The program is in the same place both times. The game and the player have moved, and a path that begins in the program leads through both of them to the health, wherever it is.">
+  <defs>
+    <linearGradient id="path-warm" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="var(--site-warm)"/>
+      <stop offset="1" stop-color="var(--site-hot)"/>
+    </linearGradient>
+    <pattern id="path-memory" width="40" height="40" patternUnits="userSpaceOnUse">
+      <rect x="4" y="4" width="32" height="32" rx="7" fill="var(--site-cell)"/>
+    </pattern>
+  </defs>
+  <rect width="640" height="360" fill="url(#path-memory)"/>
+
+  <g fill="none" stroke="var(--muted)" stroke-width="2" stroke-dasharray="5 5" opacity=".75">
+    <path d="M100 180C160 180 180 260 240 260"/>
+    <path d="M300 260C300 310 360 300 440 300"/>
+    <g fill="var(--site-tint)">
+      <rect x="244" y="244" width="32" height="32" rx="7"/>
+      <rect x="284" y="244" width="32" height="32" rx="7"/>
+      <rect x="444" y="284" width="32" height="32" rx="7"/>
+      <rect x="484" y="284" width="32" height="32" rx="7"/>
+      <rect x="524" y="284" width="32" height="32" rx="7"/>
+    </g>
+  </g>
+
+  <g fill="url(#path-warm)">
+    <rect x="40" y="120" width="80" height="120" rx="14"/>
+    <rect x="200" y="40" width="80" height="40" rx="11"/>
+    <rect x="400" y="120" width="120" height="40" rx="11"/>
+  </g>
+  <g fill="var(--site-on-warm)" opacity=".3">
+    <rect x="46" y="126" width="30" height="30" rx="7"/>
+    <rect x="84" y="126" width="30" height="30" rx="7"/>
+    <rect x="46" y="165" width="30" height="30" rx="7"/>
+    <rect x="84" y="165" width="30" height="30" rx="7"/>
+    <rect x="46" y="204" width="30" height="30" rx="7"/>
+    <rect x="84" y="204" width="30" height="30" rx="7"/>
+    <rect x="205" y="45" width="30" height="30" rx="7"/>
+    <rect x="245" y="45" width="30" height="30" rx="7"/>
+    <rect x="405" y="125" width="30" height="30" rx="7"/>
+    <rect x="445" y="125" width="30" height="30" rx="7"/>
+  </g>
+  <rect x="485" y="125" width="30" height="30" rx="7" fill="var(--site-hit)"/>
+
+  <g fill="none" stroke="var(--site-tint)" stroke-width="12" stroke-linecap="round">
+    <path d="M128 176C164 164 152 60 188 60"/>
+    <path d="M260 88C260 144 320 140 388 140"/>
+  </g>
+  <g fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M99 180C172 180 136 60 190 60"/>
+    <path d="m180 50 11 10-11 10"/>
+    <path d="M260 60C260 148 320 140 390 140"/>
+    <path d="m380 130 11 10-11 10"/>
+  </g>
+  <g fill="var(--site-on-warm)" stroke="var(--accent)" stroke-width="3">
+    <circle cx="99" cy="180" r="7"/>
+    <circle cx="260" cy="60" r="7"/>
+  </g>
+  <g fill="none" stroke="var(--accent)">
+    <circle cx="500" cy="140" r="33" stroke-width="5"/>
+  </g>
+
+  <g fill="var(--text)" font-size="24" font-weight="650" stroke="var(--site-tint)" stroke-width="6" stroke-linejoin="round" paint-order="stroke">
+    <text x="40" y="108">Program</text>
+    <text x="200" y="29">Game</text>
+    <text x="400" y="98">Player</text>
+    <text x="543" y="147">Health</text>
+    <text x="328" y="267" fill="var(--muted)">Before</text>
+  </g>
+</svg>

@@ -15,6 +15,9 @@ pub const BRAND: &str = "site-brand";
 /// `.site-brand-icon`
 pub const BRAND_ICON: &str = "site-brand-icon";
 
+/// `.site-chapters`
+pub const CHAPTERS: &str = "site-chapters";
+
 /// `.site-command`
 pub const COMMAND: &str = "site-command";
 
@@ -24,17 +27,95 @@ pub const COMMAND_COPY: &str = "site-command-copy";
 /// `.site-command-text`
 pub const COMMAND_TEXT: &str = "site-command-text";
 
+/// `.site-display`
+pub const DISPLAY: &str = "site-display";
+
+/// `.site-filter`
+pub const FILTER: &str = "site-filter";
+
 /// `.site-footer`
 pub const FOOTER: &str = "site-footer";
 
 /// `.site-frame`
 pub const FRAME: &str = "site-frame";
 
+/// `.site-heading`
+pub const HEADING: &str = "site-heading";
+
+/// `.site-icon`
+pub const ICON: &str = "site-icon";
+
+/// `.site-landing`
+pub const LANDING: &str = "site-landing";
+
 /// `.site-lead`
 pub const LEAD: &str = "site-lead";
+
+/// `.site-middle`
+pub const MIDDLE: &str = "site-middle";
+
+/// `.site-note`
+pub const NOTE: &str = "site-note";
 
 /// `.site-page`
 pub const PAGE: &str = "site-page";
 
-/// `.site-prose`
-pub const PROSE: &str = "site-prose";
+/// `.site-path`
+pub const PATH: &str = "site-path";
+
+/// `.site-readings`
+pub const READINGS: &str = "site-readings";
+
+/// `.site-scan`
+pub const SCAN: &str = "site-scan";
+
+/// `.site-scan-head`
+pub const SCAN_HEAD: &str = "site-scan-head";
+
+/// `.site-scan-hit`
+pub const SCAN_HIT: &str = "site-scan-hit";
+
+/// `.site-scan-hot`
+pub const SCAN_HOT: &str = "site-scan-hot";
+
+/// `.site-scan-lens`
+pub const SCAN_LENS: &str = "site-scan-lens";
+
+/// `.site-scan-lit`
+pub const SCAN_LIT: &str = "site-scan-lit";
+
+/// `.site-scan-pause`
+pub const SCAN_PAUSE: &str = "site-scan-pause";
+
+/// `.site-scan-ping`
+pub const SCAN_PING: &str = "site-scan-ping";
+
+/// `.site-scan-square`
+pub const SCAN_SQUARE: &str = "site-scan-square";
+
+/// `.site-scan-sweep`
+pub const SCAN_SWEEP: &str = "site-scan-sweep";
+
+/// `.site-scan-warm`
+pub const SCAN_WARM: &str = "site-scan-warm";
+
+/// `.site-screen`
+pub const SCREEN: &str = "site-screen";
+
+/// `.site-screen-filter`
+pub const SCREEN_FILTER: &str = "site-screen-filter";
+
+/// `.site-split`
+pub const SPLIT: &str = "site-split";
+
+/// `.site-step`
+pub const STEP: &str = "site-step";
+
+/// `.site-steps`
+pub const STEPS: &str = "site-steps";
+
+/// `.site-tint`
+pub const TINT: &str = "site-tint";
+
+/// `.site-title`
+pub const TITLE: &str = "site-title";

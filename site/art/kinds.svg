@@ -1,0 +1,6 @@
+<svg viewBox="0 0 64 64" fill="none" stroke="var(--site-on-warm)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <rect x="13" y="13" width="15" height="15" rx="4"/>
+  <circle cx="43.5" cy="20.5" r="8"/>
+  <path d="M20.5 36 29 51H12Z"/>
+  <rect x="35" y="35" width="17" height="17" rx="4" fill="var(--site-hit)" stroke="none"/>
+</svg>

@@ -1,6 +1,7 @@
 //! ptscan's site: a landing page, and the manual rendered from `manual/` by
 //! the trug-manual module and compiled in.
 
+mod hero;
 mod home;
 mod manual;
 mod route;

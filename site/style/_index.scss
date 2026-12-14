@@ -82,26 +82,22 @@ code {
     font-size: var(--text-sm);
 }
 
-// Headings and paragraphs to read, at a comfortable measure.
-.site-prose {
-    max-width: var(--site-prose);
-
-    h1 {
-        margin: 0;
-        font-size: var(--site-title);
-        line-height: 1.2;
-    }
-
-    h2 {
-        margin: var(--space-7) 0 var(--space-3);
-        font-size: var(--text-xl);
-        line-height: 1.25;
-    }
+// The landing page: its sections, well apart.
+.site-landing {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--site-section-gap);
 }
 
 .site-lead {
+    max-width: var(--site-prose);
     color: var(--muted);
     font-size: var(--text-lg);
+}
+
+.site-note {
+    color: var(--muted);
+    font-size: var(--text-sm);
 }
 
 // A part of a page that an address names.
@@ -139,6 +135,10 @@ code {
     font-size: var(--text-sm);
     cursor: pointer;
 
+    @include p.below("phone") {
+        width: 5rem;
+    }
+
     &:hover {
         background: var(--site-code-hover);
     }
@@ -146,5 +146,270 @@ code {
     &:focus-visible {
         outline: 2px solid var(--site-code-focus);
         outline-offset: -2px;
+    }
+}
+
+// Two halves side by side, or one above the other where there is no room.
+.site-split {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-6) var(--space-8);
+    align-items: start;
+
+    &.site-middle {
+        align-items: center;
+    }
+
+    @include p.below("large") {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.site-display {
+    margin: 0;
+    font-size: var(--site-display);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+    text-wrap: balance;
+}
+
+.site-heading {
+    font-size: var(--site-heading);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    text-wrap: balance;
+}
+
+.site-title {
+    font-size: var(--text-lg);
+    line-height: 1.3;
+}
+
+// A part of the page on the tinted ground.
+.site-tint {
+    padding: clamp(var(--space-4), 4vw, var(--space-8));
+    background: var(--site-tint);
+    border-radius: var(--site-panel-radius);
+
+    > svg {
+        display: block;
+        width: 100%;
+    }
+}
+
+// Numbered, in order.
+.site-steps {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-5);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+
+    @include p.below("large") {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.site-step {
+    counter-increment: step;
+
+    > * {
+        margin-block: 0;
+    }
+
+    // Its link is at its foot, level with its neighbour's.
+    > :last-child {
+        margin-block-start: auto;
+    }
+
+    > .site-title::before {
+        content: counter(step) ". ";
+        color: var(--accent);
+    }
+}
+
+// What ptscan shows, in outline.
+.site-screen {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    background: var(--site-code-bg);
+    border-radius: var(--radius-md);
+    color: var(--site-code-text);
+    font-size: var(--text-sm);
+}
+
+.site-screen-filter {
+    padding: var(--space-2) var(--space-3);
+    border: var(--space-px) solid var(--site-code-rule);
+    border-radius: var(--radius-sm);
+}
+
+.site-readings {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--code-font);
+    font-size: var(--text-xs);
+    text-align: start;
+
+    th,
+    td {
+        padding: var(--space-1) var(--space-2) var(--space-1) 0;
+        border-top: var(--space-px) solid var(--site-code-rule);
+        text-align: start;
+        vertical-align: top;
+    }
+
+    th {
+        border-top: 0;
+        font-weight: 400;
+        opacity: 0.75;
+    }
+}
+
+// A pointer path, taken apart.
+.site-path {
+    display: grid;
+    gap: var(--space-4);
+
+    dt {
+        color: var(--accent);
+        font-weight: 600;
+    }
+
+    dd {
+        margin: 0;
+    }
+}
+
+// A small drawing on the icon's tile.
+.site-icon {
+    width: var(--site-icon);
+    height: var(--site-icon);
+    background: linear-gradient(135deg, var(--site-warm), var(--site-hot));
+    // The icon's own corners.
+    border-radius: 23.5%;
+
+    > svg {
+        display: block;
+    }
+}
+
+.site-filter {
+    padding: var(--space-1) var(--space-2);
+    background: var(--site-tint);
+    border-radius: var(--radius-sm);
+    box-decoration-break: clone;
+}
+
+.site-chapters {
+    display: grid;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    li {
+        display: grid;
+    }
+
+    a {
+        font-weight: 600;
+    }
+
+    span {
+        color: var(--muted);
+    }
+}
+
+// A scanning head over squares of memory, on the icon's ground.
+.site-scan {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--site-panel-radius);
+
+    > svg {
+        display: block;
+        width: 100%;
+    }
+}
+
+.site-scan-warm {
+    stop-color: var(--site-warm);
+}
+
+.site-scan-hot {
+    stop-color: var(--site-hot);
+}
+
+.site-scan-square,
+.site-scan-lit {
+    fill: var(--site-on-warm);
+}
+
+.site-scan-hit {
+    fill: var(--site-hit);
+}
+
+.site-scan-ping {
+    fill: none;
+    stroke: var(--site-hit);
+    stroke-width: 3;
+    vector-effect: non-scaling-stroke;
+}
+
+.site-scan-head {
+    fill: none;
+    stroke: var(--site-on-warm);
+    stroke-width: 7;
+    stroke-linecap: round;
+}
+
+.site-scan-lens {
+    fill: var(--site-lens);
+    fill-opacity: 0.06;
+    stroke: var(--site-lens);
+    stroke-opacity: 0.4;
+    stroke-width: 13;
+}
+
+.site-scan-sweep {
+    fill: var(--site-on-warm);
+    fill-opacity: 0.35;
+    stroke: none;
+}
+
+.site-scan-pause {
+    position: absolute;
+    right: var(--space-3);
+    bottom: var(--space-3);
+    display: grid;
+    place-items: center;
+    width: var(--control-height);
+    height: var(--control-height);
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--site-lens);
+    color: var(--site-on-warm);
+    cursor: pointer;
+
+    svg {
+        width: 1rem;
+        fill: currentcolor;
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--site-hit);
+        outline-offset: 2px;
+    }
+
+    // Nothing moves then.
+    @media (prefers-reduced-motion: reduce) {
+        display: none;
     }
 }

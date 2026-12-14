@@ -1,29 +1,38 @@
 // The site's colours, type and measures, as custom properties. Those without
-// a `--site-` prefix are the ones sockel reads. The blue is the crosshair's in
-// `favicon.svg`, darkened on light ground.
+// a `--site-` prefix are the ones sockel reads. The colours are those of
+// `favicon.svg`: its coral and crimson, darkened or lightened until they can be
+// read as text, and its yellow for what has been found, never for text.
 
 @mixin light {
-    --bg: #fafaf8;
+    --bg: #fffaf7;
     --surface: #ffffff;
-    --text: #1d1f21;
-    --muted: #5c6370;
-    --border: #d8d8d2;
-    --accent: #2c5fc0;
+    --text: #271a1d;
+    --muted: #6f5a5e;
+    --border: #eddcd6;
+    --accent: #bf2450;
     --on-accent: #ffffff;
-    --shadow-1: 0 1px 2px rgb(0 0 0 / 0.12);
+    --shadow-1: 0 1px 2px rgb(64 16 24 / 0.12);
+    --site-warm: #ff7a59;
+    --site-hot: #e0345f;
+    --site-tint: #ffeee7;
+    --site-cell: #fbdcd0;
     color-scheme: light;
 }
 
 @mixin dark {
-    --bg: #17181a;
-    --surface: #1f2124;
-    --text: #ece8e6;
-    --muted: #a0a6b0;
-    --border: #34363a;
-    --accent: #6c9cf0;
-    --on-accent: #0d0e0f;
+    --bg: #191315;
+    --surface: #231b1d;
+    --text: #f5eae7;
+    --muted: #b8a5a5;
+    --border: #3d2f32;
+    --accent: #ff9079;
+    --on-accent: #2a0d14;
     --shadow-1: 0 1px 2px rgb(0 0 0 / 0.5);
-    --site-code-bg: #0d0e0f;
+    --site-code-bg: #100b0c;
+    --site-warm: #f56c4d;
+    --site-hot: #c92a54;
+    --site-tint: #2b1e20;
+    --site-cell: #3d2a2d;
     color-scheme: dark;
 }
 
@@ -34,20 +43,30 @@
     --site-text: 1.0625rem;
     --site-leading: 1.6;
     --site-title: 2.5rem;
+    --site-display: clamp(2.25rem, 1.5rem + 3.2vw, 3.625rem);
+    --site-heading: clamp(1.625rem, 1.3rem + 1.5vw, 2.25rem);
     --site-brand: 1.375rem;
     --site-brand-icon: 1.75rem;
 
-    --site-width: 68rem;
+    --site-icon: 3.5rem;
+    --site-section-gap: clamp(4rem, 3rem + 4vw, 6.5rem);
+    --site-panel-radius: 1.75rem;
+    --site-width: 72rem;
     --site-prose: 42rem;
     // What an anchored heading keeps clear of the sticky bar.
     --site-anchor-room: 4.5rem;
 
     // Code is light on dark in either theme.
-    --site-code-bg: #1d1f21;
-    --site-code-text: #f2f2ee;
-    --site-code-rule: #45484d;
-    --site-code-hover: #34363a;
-    --site-code-focus: #6c9cf0;
+    --site-code-bg: #2a1c20;
+    --site-code-text: #fbf0ec;
+    --site-code-rule: #57434a;
+    --site-code-hover: #43303a;
+    --site-code-focus: #ffe066;
+
+    // The value that was looked for, and what is drawn on the warm ground.
+    --site-hit: #ffe066;
+    --site-on-warm: #ffffff;
+    --site-lens: #8f1538;
 
     --manual-anchor-room: var(--site-anchor-room);
     --markdown-pre-bg: var(--site-code-bg);

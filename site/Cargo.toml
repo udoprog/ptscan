@@ -18,11 +18,11 @@ unimplemented = "deny"
 
 [dependencies]
 gloo-timers = { version = "0.4.1", features = ["futures"] }
-sockel = { version = "0.24.4", default-features = false, features = ["button", "layout", "manual"] }
+sockel = { version = "0.24.4", default-features = false, features = ["button", "card-grid", "layout", "manual"] }
 trug-manual = { version = "0.4.0", default-features = false, features = ["sockel-core024"] }
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
-web-sys = { version = "0.3.107", features = ["Clipboard", "Document", "Element", "Location", "Navigator", "Window"] }
+web-sys = { version = "0.3.107", features = ["Clipboard", "Document", "Element", "IntersectionObserver", "IntersectionObserverEntry", "Location", "MediaQueryList", "Navigator", "Window"] }
 yew = { version = "0.23.0", features = ["csr"] }
 
 [build-dependencies]

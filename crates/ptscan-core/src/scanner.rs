@@ -399,6 +399,27 @@ where
             marker: marker::PhantomData,
         }
     }
+
+    /// Test if `head`, the last bytes of `chunk`, starts a match whose rest
+    /// follows the chunk in the process.
+    #[cold]
+    fn test_straddling(&self, chunk: &Chunk<'_>, head: &[u8]) -> anyhow::Result<bool> {
+        let Some(expected) = self.buffer.strip_prefix(head) else {
+            return Ok(false);
+        };
+
+        let Some(address) = chunk.base.checked_add(chunk.data.len().try_into()?) else {
+            return Ok(false);
+        };
+
+        let mut tail = vec![0u8; expected.len()];
+
+        // NB: what can't be read in full isn't a match.
+        match chunk.handle.process.read_process_memory(address, &mut tail) {
+            Ok(read) => Ok(read == tail.len() && tail == expected),
+            Err(..) => Ok(false),
+        }
+    }
 }
 
 impl<B> Scanner for BufferScanner<B>
@@ -406,11 +427,7 @@ where
     B: Send + Sync + byteorder::ByteOrder,
 {
     fn scan(&self, chunk: Chunk<'_>, out: &mut ScanSink<'_>, cancel: &Token) -> anyhow::Result<()> {
-        let Chunk {
-            base,
-            data,
-            handle: _,
-        } = chunk;
+        let Chunk { base, data, .. } = chunk;
         let ScanSink {
             addresses,
             values,
@@ -439,16 +456,20 @@ where
 
             let end = offset.saturating_add(self.buffer.len());
 
-            let Some(d) = data.get(offset..end) else {
-                break;
+            let matches = match data.get(offset..end) {
+                Some(d) => d == self.buffer.as_slice(),
+                None => match data.get(offset..) {
+                    Some(head) => self.test_straddling(&chunk, head)?,
+                    None => false,
+                },
             };
 
-            if d != &self.buffer[..] {
+            if !matches {
                 offset = offset.saturating_add(1);
                 continue;
             }
 
-            let value = self.value_type.decode_fixed::<B>(d);
+            let value = self.value_type.decode_fixed::<B>(&self.buffer);
             let address = match base.checked_add(offset.try_into()?) {
                 Some(address) => address,
                 None => break,
@@ -1351,6 +1372,77 @@ mod tests {
                     .collect::<Vec<_>>();
 
                 assert_eq!(actual, expected, "{} with alignment {:?}", ty, alignment);
+            }
+        }
+    }
+
+    /// Matches reaching past their chunk are found once, and one whose first
+    /// bytes match but not the rest isn't, whatever the alignment.
+    #[test]
+    fn exact_scan_finds_matches_straddling_chunks() {
+        #[repr(align(16))]
+        struct Memory([u8; 128]);
+
+        let handle = ProcessHandle::open(std::process::id()).unwrap().unwrap();
+
+        let value = 0x0403_0201u32;
+        let pattern = value.to_ne_bytes();
+
+        let mut memory = Memory([0; 128]);
+
+        // Inside a chunk, across one boundary with each split, and at the
+        // start of a chunk, for chunks of 16.
+        for at in [4, 14, 29, 47, 64, 78] {
+            memory.0[at..at + 4].copy_from_slice(&pattern);
+        }
+
+        // Only the part inside of the chunk matches.
+        memory.0[94..96].copy_from_slice(&pattern[..2]);
+        // A failed candidate followed by a match straddling the same boundary.
+        memory.0[109] = pattern[0];
+        memory.0[110..114].copy_from_slice(&pattern);
+
+        let base = memory.0.as_ptr() as u64;
+
+        let number = FilterExpr::parse(&format!("value == {}", value), &handle).unwrap();
+        let bytes = pattern
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect::<String>();
+        let bytes = FilterExpr::parse(&format!("value == {{{}}}", bytes), &handle).unwrap();
+
+        for (alignment, expected) in [
+            (None, &[4u64, 14, 29, 47, 64, 78, 110][..]),
+            (Some(1), &[4, 14, 29, 47, 64, 78, 110][..]),
+            (Some(2), &[4, 14, 64, 78, 110][..]),
+            (Some(4), &[4, 64][..]),
+        ] {
+            for (expr, ty) in [
+                (&number, Type::U32),
+                (&number, Type::I32),
+                (&bytes, Type::Bytes(Some(4))),
+            ] {
+                let scanner = expr.scanner(alignment, &handle, ty).unwrap().unwrap();
+                let whole = scan(&handle, &*scanner, &memory.0, 128, ty);
+
+                let offsets = whole.iter().map(|(a, _)| a.0 - base).collect::<Vec<_>>();
+                assert_eq!(offsets, expected, "{} with alignment {:?}", ty, alignment);
+
+                // NB: chunks of 2 are shorter than the value.
+                for chunk_size in [16, 32, 2] {
+                    // Aligned scans are given aligned chunks.
+                    if chunk_size % alignment.unwrap_or(1) != 0 {
+                        continue;
+                    }
+
+                    let actual = scan(&handle, &*scanner, &memory.0, chunk_size, ty);
+
+                    assert_eq!(
+                        actual, whole,
+                        "{} with alignment {:?} in chunks of {}",
+                        ty, alignment, chunk_size
+                    );
+                }
             }
         }
     }

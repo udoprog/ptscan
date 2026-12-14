@@ -1510,8 +1510,7 @@ mod tests {
     }
 
     /// A value straddling the end of a scan buffer is still found: the
-    /// default and compare scanners read what runs past their chunk from the
-    /// process.
+    /// scanners read what runs past their chunk from the process.
     #[test]
     fn scan_finds_value_straddling_chunks() {
         let holder = Holder::spawn();
@@ -1530,9 +1529,8 @@ mod tests {
             .build()
             .unwrap();
 
-        // Ranges rather than `==`, which has a specialized scanner. Arithmetic
-        // on `value` takes the default scanner, a bare `value` the compare
-        // scanner.
+        // Arithmetic on `value` takes the default scanner, a range on a bare
+        // `value` the compare scanner, and `==` the exact scanner.
         for (filter, specialized) in [
             (
                 format!(
@@ -1546,6 +1544,7 @@ mod tests {
                 format!("value > {}u64 and value < {}u64", HELD - 1, HELD + 1),
                 true,
             ),
+            (format!("value == {}u64", HELD), true),
         ] {
             let filter = FilterExpr::parse(&filter, &handle).unwrap();
             assert_eq!(

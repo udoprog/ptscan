@@ -109,9 +109,26 @@ Two things to watch out for:
 
 * **Put spaces around the minus.** `value - 1` is a subtraction, but `value -1` is
   an error.
-* **Arithmetic only works with whole numbers.** For an `f32` or an `f64` the scan
-  fails with "bad operation". Use a range there instead, such as
-  `value > 280.5 and value < 281.5`.
+* **Decimals are rarely exact.** `==` asks for exactly the same number, and an
+  energy that looks like it went down by 10 may have gone down by 9.6. Ask for a
+  range instead.
+
+Arithmetic works on numbers with decimals too. After a first scan for
+`value == 250f64`, fight once. If you won 13 gold, this finds it:
+
+```text
+value - last == 13
+```
+
+The energy bar doesn't say how much you lost, only that it shrank by a mark or
+two, and a mark is about 5. Do the [first scan for the
+energy](scanning.md#narrowing-without-a-number), fight, and ask for this:
+
+```text
+last - value > 5 and last - value < 15
+```
+
+In our case that took 1148 places down to one.
 
 ## Text
 
@@ -256,20 +273,26 @@ A place may look like a pointer, yet point at nowhere. If you follow it, there i
 nothing to read. ptscan calls this `none`.
 
 It is not zero, and not an error. It is the lack of an answer. A comparison with
-`none` is never true, so such places drop out by themselves, and mostly you don't
-have to think about it.
+`none` is never true, unless it asks about `none` itself, so such places drop out
+by themselves, and mostly you don't have to think about it.
 
-If you want to ask for it, you can. This keeps the places where there is something
-to read:
+If you want to ask for it, you can. Start by keeping the places that look like
+pointers:
 
 ```text
 value is pointer
 ```
 
-and then, in a rescan:
+and then, in a rescan, keep those where there is something to read:
 
 ```text
 *value as i32 is not none
+```
+
+or those that point at nowhere:
+
+```text
+*value as i32 is none
 ```
 
 ## Raw bytes
@@ -287,19 +310,69 @@ at all.
 
 ## The Value field
 
-Below **Filter** there is a field called **Value**. It is for showing something else
-in the list than the value itself. Leave it empty. The filter can do everything in
-this manual on its own.
+Below **Filter** there is a field called **Value**. Usually you leave it empty, and
+the list shows what is in each place. Write something there, like the left side of
+a question, and the **Current** column shows what that comes to for each row. It
+takes effect when you press **Scan** or **Rescan**, and is then read again every
+second.
+
+The filter still decides which places are kept. **Value** only changes what you are
+shown about them. Try it on a practice program that you just started, with this in
+**Value**:
+
+```text
+*(&value + 8) as f64
+```
+
+and `value == 1000` as the filter. Now each row shows what is 8 bytes further on:
+
+```text
+#    Pointer          Type   Last   Current
+1    0x7F51F6666390   u32    1000   250
+3    0x7F51F676587C   u32    1000   0
+4    0x7F51F6765880   u32    1000   0
+```
+
+There is the hero, with 250 gold. The other rows show 0 or nonsense, as there is no
+gold beside them. **Type** and **Last** are still about the place itself.
+
+`last` and `initial` work here too. Change **Value** to this, press **Rescan**, and
+then fight:
+
+```text
+last - value
+```
+
+Each row now shows how much it has gone down, without another scan. A row that
+went up shows `none`, since a `u32` can't go below zero.
+
+With pointers, **Value** can show what they point at. Discard the scan, and put
+this in **Value** for a first scan with `*value == 1000`:
+
+```text
+*value as i32
+```
+
+Each row then shows 1000 under **Current**, next to the address it had under
+**Last**. The `as i32` is needed, since nothing else says what is at the other end
+of a pointer.
+
+What you write here is only for looking. When you double-click a row, the window
+offers to write the number that really is in that place, not the result of your
+expression. ptscan remembers what is in **Value**, so empty it when you are done.
 
 ## What you have learned
 
 * Compare with `==`, `!=`, `<`, `<=`, `>` and `>=`, and combine with `and`, `or` and
   parentheses.
-* `last - value == 16` finds what changed by an exact amount.
+* `last - value == 16` finds what changed by an exact amount. Use a range for
+  numbers with decimals.
 * `==` matches a whole text, `^` how it starts, and `~` a pattern.
 * `&value` is where a place is, and `*` gets what is at an address. Together they
   let you ask about the neighbours.
-* `none` means that there was nothing to read.
+* `none` means that there was nothing to read. `is none` and `is not none` ask
+  about it.
+* The **Value** field shows something else in the list, such as a neighbour.
 
 There is one thing left that filters can't give you: a place that stays found when
 the program is started again. For that you need [pointers](pointers.md).

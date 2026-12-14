@@ -61,25 +61,6 @@ ptscan that was started as administrator.
 When a scan fails, the results you had are still there. Change the filter and try
 again.
 
-### "is not aligned to step"
-
-```text
-Scan failed: address 0x563BE6EDBA72 is not aligned to step 4
-```
-
-There is nothing wrong with your filter. This is a fault in ptscan that some numbers
-run into, and others not. It only happens in a first scan that looks for an exact
-number with `==`. There are two ways around it:
-
-* Ask for a range instead, which means the same thing:
-
-  ```text
-  value >= 280 and value <= 280
-  ```
-
-* Or open **Scan options** and set **Alignment** to 1. Clear it again when you are
-  done, since scans are slower and find more with it.
-
 ### "cannot determine type of value"
 
 Two things cause this:
@@ -94,11 +75,6 @@ Two things cause this:
 
 The number doesn't fit its type. A `u8` holds 255 at most, so `1000u8` fails. A
 `u32` can't be negative, so write `-5i32` and not `-5`.
-
-### "bad operation"
-
-You used arithmetic on a number with decimals, which [doesn't
-work](filters.md#a-little-arithmetic). Use a range.
 
 ## No matches
 
@@ -163,10 +139,8 @@ A `?` means that there was nothing to read there.
 * **Every entry shows it.** The program has stopped, or you aren't attached. Press
   **Detach**, then [attach again](sessions.md#coming-back). The top of the page may
   still say that you are attached after the program has stopped.
-* **The paths show it right after attaching.** Run a scan, any scan. ptscan doesn't
-  know where the modules are before the first one.
 * **A plain address shows it.** It is from an earlier run of the program. You need a
   [pointer path](pointers.md).
-* **A path shows it after a scan.** It doesn't lead anywhere right now. Perhaps
-  there is no hero before you have loaded a game. If it stays that way, the path was
-  right by chance, or the game has been updated.
+* **A path shows it.** It doesn't lead anywhere right now. Perhaps there is no
+  hero before you have loaded a game. If it stays that way, the path was right by
+  chance, or the game has been updated.

@@ -88,10 +88,10 @@ and offers to attach:
 Session target pointers is running (452940)
 ```
 
-Press **Attach**, scan once so that paths can find their way, and your values are
-back. If it says that the program is not running, start it and press **Refresh the
-list**. If there are several with the same name, as there often are with `python3`,
-press **Show them** and pick the right one.
+Press **Attach**, and the values of your paths are back. If it says that the
+program is not running, start it and press **Refresh the list**. If there are
+several with the same name, as there often are with `python3`, press **Show them**
+and pick the right one.
 
 ## Starting ptscan in other ways
 

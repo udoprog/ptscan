@@ -144,12 +144,11 @@ health, then for pointers to those, and so on, until it reaches a module.
 It can easily find too much, so tell it not to go far:
 
 1. In the **Pointer scan** part, press **Pointer scan settings** and set **Depth**
-   to 2. This is about how many pointers in a row it may follow. Some paths come out
-   a little longer.
+   to 2. This is how many pointers in a row it may follow.
 2. Click the health on the scratch list.
 3. Press the **Pointer scan** button at the top of the **Scratch** part.
 
-In our case, it finds 28 ways to get to the health. Each is called a _path_. Here
+In our case, it finds 17 ways to get to the health. Each is called a _path_. Here
 are two of them:
 
 ```text
@@ -199,7 +198,7 @@ something. But there is a way to find out.
 ## The test: start it again
 
 Keep all of them. Click the first path, then hold Shift and click the last one, so
-that all are selected. Then press **Add 28**. They are now on your scratch list,
+that all are selected. Then press **Add 17**. They are now on your scratch list,
 below the plain address, and each one says 1000.
 
 1. Quit the program with `q`. In ptscan, all the values turn into `?`, since there
@@ -208,8 +207,6 @@ below the plain address, and each one says 1000.
 3. Press **Refresh the list**, the button next to the process filter. ptscan
    remembers what you were looking at, and says **Session target pointers is
    running**, with the new process id. Press **Attach** there.
-4. Scan once for `value == 1000`. Before the first scan, ptscan doesn't know where
-   the modules are, and the paths show `?`.
 
 Now look at the scratch list:
 
@@ -226,12 +223,12 @@ had to look for.
 
 Fight once to be sure, and it follows along: 993.
 
-In our case, 14 of the 28 paths were still right. The others are the ones that were
+In our case, 3 of the 17 paths were still right. The others are the ones that were
 true by chance. Select those, and choose **More scratch actions** > **Remove**.
 
 ## Which one to keep
 
-Of the 14 paths that still work, 13 begin in a library, such as `"libc.so.6"`. They
+Of the 3 paths that still work, 2 begin in a library, such as `"libc.so.6"`. They
 are real, but they take a detour through the library's own notes, and they may break
 when the library is updated. The best path usually:
 
@@ -274,8 +271,8 @@ It works the same, but there is more of everything. These are the settings you w
 need:
 
 * **Depth** is how many pointers in a row it follows. It starts at 7, and even our
-  tiny program has 64,573 paths with that. Begin with 2 or 3, and add one at a time
-  until you find paths that last.
+  tiny program has more than 60,000 paths with that. Begin with 2 or 3, and add
+  one at a time until you find paths that last.
 * **Max offset** is how far it may go after each pointer. It starts at `0x1000`,
   which is enough for most things.
 * **Max paths** is where it gives up. If you reach it, use a smaller depth.

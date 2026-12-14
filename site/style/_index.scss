@@ -1,0 +1,150 @@
+@use "sockel" as p;
+@use "tokens";
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: var(--site-text) / var(--site-leading) var(--site-font);
+}
+
+a {
+    color: var(--accent);
+    text-underline-offset: 0.2em;
+}
+
+code {
+    font-family: var(--code-font);
+    font-size: 0.9em;
+}
+
+// The width every part of the page keeps to.
+.site-frame {
+    width: 100%;
+    max-width: var(--site-width);
+    margin-inline: auto;
+    padding-inline: var(--space-5);
+}
+
+.site-page {
+    padding-block: var(--space-7) var(--space-9);
+}
+
+.site-bar {
+    position: sticky;
+    top: 0;
+    z-index: var(--layer-sticky);
+    padding-block: var(--space-3);
+    background: var(--bg);
+    border-bottom: var(--space-px) solid var(--border);
+}
+
+.site-bar-link {
+    color: var(--muted);
+    text-decoration: none;
+
+    &:hover,
+    &[aria-current] {
+        color: var(--accent);
+    }
+}
+
+.site-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--text);
+    font-size: var(--site-brand);
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.site-brand-icon {
+    display: block;
+    width: var(--site-brand-icon);
+    height: var(--site-brand-icon);
+
+    svg {
+        display: block;
+    }
+}
+
+.site-footer {
+    padding-block: var(--space-6);
+    border-top: var(--space-px) solid var(--border);
+    color: var(--muted);
+    font-size: var(--text-sm);
+}
+
+// Headings and paragraphs to read, at a comfortable measure.
+.site-prose {
+    max-width: var(--site-prose);
+
+    h1 {
+        margin: 0;
+        font-size: var(--site-title);
+        line-height: 1.2;
+    }
+
+    h2 {
+        margin: var(--space-7) 0 var(--space-3);
+        font-size: var(--text-xl);
+        line-height: 1.25;
+    }
+}
+
+.site-lead {
+    color: var(--muted);
+    font-size: var(--text-lg);
+}
+
+// A part of a page that an address names.
+.site-anchor {
+    scroll-margin-top: var(--site-anchor-room);
+}
+
+// A command to run, and the button that copies it.
+.site-command {
+    display: flex;
+    align-items: stretch;
+    overflow: hidden;
+    background: var(--site-code-bg);
+    border-radius: var(--radius-md);
+    color: var(--site-code-text);
+}
+
+.site-command-text {
+    flex: 1;
+    min-width: 0;
+    padding: var(--space-3) var(--space-4);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+}
+
+.site-command-copy {
+    flex: none;
+    // As wide as its longest label.
+    width: 8rem;
+    border: 0;
+    border-inline-start: var(--space-px) solid var(--site-code-rule);
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: var(--text-sm);
+    cursor: pointer;
+
+    &:hover {
+        background: var(--site-code-hover);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--site-code-focus);
+        outline-offset: -2px;
+    }
+}

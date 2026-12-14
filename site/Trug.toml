@@ -1,0 +1,23 @@
+[build]
+target = "index.html"
+dist = "dist"
+
+[watch]
+watch = [".", "../manual"]
+ignore = ["target", "dist"]
+
+[style]
+classes = "src/style.rs"
+prefix = "site-"
+
+[[module]]
+package = "reinstallme-trug"
+version = "0.1.4"
+config = { name = "ptscan", repo = "udoprog/ptscan", platforms = ["x86_64-linux"], detect = ["macos"], version = "semver", asset_prefix = true }
+
+[[module]]
+package = "trug-manual"
+version = "0.4.0"
+root = ".."
+read = ["manual/**/*.md"]
+config = { source = "manual", blob = "https://github.com/udoprog/ptscan/blob/main/" }

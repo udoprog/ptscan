@@ -1,0 +1,61 @@
+// The site's colours, type and measures, as custom properties. Those without
+// a `--site-` prefix are the ones sockel reads. The blue is the crosshair's in
+// `favicon.svg`, darkened on light ground.
+
+@mixin light {
+    --bg: #fafaf8;
+    --surface: #ffffff;
+    --text: #1d1f21;
+    --muted: #5c6370;
+    --border: #d8d8d2;
+    --accent: #2c5fc0;
+    --on-accent: #ffffff;
+    --shadow-1: 0 1px 2px rgb(0 0 0 / 0.12);
+    color-scheme: light;
+}
+
+@mixin dark {
+    --bg: #17181a;
+    --surface: #1f2124;
+    --text: #ece8e6;
+    --muted: #a0a6b0;
+    --border: #34363a;
+    --accent: #6c9cf0;
+    --on-accent: #0d0e0f;
+    --shadow-1: 0 1px 2px rgb(0 0 0 / 0.5);
+    --site-code-bg: #0d0e0f;
+    color-scheme: dark;
+}
+
+:root {
+    @include light;
+
+    --site-font: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --site-text: 1.0625rem;
+    --site-leading: 1.6;
+    --site-title: 2.5rem;
+    --site-brand: 1.375rem;
+    --site-brand-icon: 1.75rem;
+
+    --site-width: 68rem;
+    --site-prose: 42rem;
+    // What an anchored heading keeps clear of the sticky bar.
+    --site-anchor-room: 4.5rem;
+
+    // Code is light on dark in either theme.
+    --site-code-bg: #1d1f21;
+    --site-code-text: #f2f2ee;
+    --site-code-rule: #45484d;
+    --site-code-hover: #34363a;
+    --site-code-focus: #6c9cf0;
+
+    --manual-anchor-room: var(--site-anchor-room);
+    --markdown-pre-bg: var(--site-code-bg);
+    --markdown-pre-text: var(--site-code-text);
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        @include dark;
+    }
+}

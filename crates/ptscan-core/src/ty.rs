@@ -1,32 +1,60 @@
 use crate::{
-    address, encoding, error::Error, process::MemoryReader, Address, Encoding, PointerInfo,
-    PointerWidth, Value,
+    address, encoding,
+    error::{Error, Message},
+    process::MemoryReader,
+    Address, Encoding, PointerInfo, PointerWidth, Value,
 };
 use anyhow::bail;
+use because::Context as _;
 use byteorder::ByteOrder as _;
 use serde::{Deserialize, Serialize};
 use std::{convert::TryFrom as _, fmt, mem, num, str};
 
-#[derive(Debug, thiserror::Error)]
-pub enum ParseTypeError {
-    #[error("failed to parse encoding")]
-    Encoding(#[source] encoding::ParseEncodingError),
-    #[error("not a valid type: {0}")]
-    Invalid(String),
-    #[error("invalid size: {0}")]
-    InvalidSize(String, #[source] num::ParseIntError),
+#[derive(because::Error)]
+pub struct ParseTypeError {
+    message: ParseTypeMessage,
+    source: Option<Box<ParseTypeSource>>,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum ValueParseError {
-    #[error("type cannot be parsed from string: {0}")]
+#[derive(because::Message)]
+enum ParseTypeMessage {
+    #[message("failed to parse encoding")]
+    Encoding,
+    #[message("not a valid type: {0}")]
+    Invalid(String),
+    #[message("invalid size: {0}")]
+    InvalidSize(String),
+}
+
+#[derive(Debug, because::Source)]
+enum ParseTypeSource {
+    Encoding(encoding::ParseEncodingError),
+    ParseInt(num::ParseIntError),
+}
+
+#[derive(because::Error)]
+pub struct ValueParseError {
+    message: ValueParseMessage,
+    source: Option<Box<ValueParseSource>>,
+}
+
+#[derive(because::Message)]
+enum ValueParseMessage {
+    #[message("type cannot be parsed from string: {0}")]
     Unsupported(Type),
-    #[error("failed to parse address")]
-    Address(#[source] address::ParseError),
-    #[error("failed to parse integer")]
-    Integer(#[source] num::ParseIntError),
-    #[error("failed to parse float")]
-    Float(#[source] num::ParseFloatError),
+    #[message("failed to parse address")]
+    Address,
+    #[message("failed to parse integer")]
+    Integer,
+    #[message("failed to parse float")]
+    Float,
+}
+
+#[derive(Debug, because::Source)]
+enum ValueParseSource {
+    Address(address::ParseError),
+    ParseInt(num::ParseIntError),
+    ParseFloat(num::ParseFloatError),
 }
 
 macro_rules! convert {
@@ -235,7 +263,7 @@ impl Type {
         let value = match *self {
             Self::Pointer(..) => {
                 return Ok(Value::Pointer(
-                    str::parse::<Address>(input).map_err(ValueParseError::Address)?,
+                    str::parse::<Address>(input).context(ValueParseMessage::Address)?,
                 ));
             }
             Self::U8 => str::parse::<u8>(input).map(Value::U8),
@@ -250,18 +278,18 @@ impl Type {
             Self::I128 => str::parse::<i128>(input).map(Value::I128),
             Self::F32 => {
                 return Ok(Value::F32(
-                    str::parse::<f32>(input).map_err(ValueParseError::Float)?,
+                    str::parse::<f32>(input).context(ValueParseMessage::Float)?,
                 ))
             }
             Self::F64 => {
                 return Ok(Value::F64(
-                    str::parse::<f64>(input).map_err(ValueParseError::Float)?,
+                    str::parse::<f64>(input).context(ValueParseMessage::Float)?,
                 ))
             }
-            ty => return Err(ValueParseError::Unsupported(ty)),
+            ty => return Err(ValueParseMessage::Unsupported(ty).into()),
         };
 
-        value.map_err(ValueParseError::Integer)
+        value.context(ValueParseMessage::Integer)
     }
 
     /// Parse a string as hex.
@@ -272,7 +300,7 @@ impl Type {
             Self::Pointer(..) => {
                 return Address::from_str(input)
                     .map(Value::Pointer)
-                    .map_err(ValueParseError::Address)
+                    .context(ValueParseMessage::Address)
             }
             Self::U8 => u8::from_str_radix(input, 16).map(Value::U8),
             Self::I8 => i8::from_str_radix(input, 16).map(Value::I8),
@@ -284,10 +312,10 @@ impl Type {
             Self::I64 => i64::from_str_radix(input, 16).map(Value::I64),
             Self::U128 => u128::from_str_radix(input, 16).map(Value::U128),
             Self::I128 => i128::from_str_radix(input, 16).map(Value::I128),
-            ty => return Err(ValueParseError::Unsupported(ty)),
+            ty => return Err(ValueParseMessage::Unsupported(ty).into()),
         };
 
-        value.map_err(ValueParseError::Integer)
+        value.context(ValueParseMessage::Integer)
     }
 
     /// The default alignment for every type.
@@ -372,9 +400,11 @@ impl Type {
         macro_rules! decode_buf {
             ($buf:expr, $ty:ty, $reader:ident) => {{
                 if $buf.len() != std::mem::size_of::<$ty>() {
-                    return Err(
-                        Error::BufferOverflow(std::mem::size_of::<$ty>(), $buf.len()).into(),
-                    );
+                    return Err(Error::from(Message::BufferOverflow(
+                        std::mem::size_of::<$ty>(),
+                        $buf.len(),
+                    ))
+                    .into());
                 }
 
                 <R as MemoryReader>::ByteOrder::$reader($buf) as $ty
@@ -384,7 +414,7 @@ impl Type {
         macro_rules! decode_byte {
             ($buf:expr, $ty:ty) => {{
                 if $buf.is_empty() {
-                    return Err(Error::BufferOverflow(1, $buf.len()).into());
+                    return Err(Error::from(Message::BufferOverflow(1, $buf.len())).into());
                 }
 
                 $buf[0] as $ty
@@ -534,7 +564,7 @@ impl str::FromStr for Type {
             ("none", None) => Type::None,
             ("string", encoding) => {
                 let encoding = match encoding {
-                    Some(s) => str::parse::<Encoding>(s).map_err(ParseTypeError::Encoding)?,
+                    Some(s) => str::parse::<Encoding>(s).context(ParseTypeMessage::Encoding)?,
                     None => Encoding::default(),
                 };
 
@@ -544,14 +574,14 @@ impl str::FromStr for Type {
                 let len = match size {
                     Some(size) => Some(
                         str::parse::<usize>(size)
-                            .map_err(|e| ParseTypeError::InvalidSize(size.to_string(), e))?,
+                            .with_context(|| ParseTypeMessage::InvalidSize(size.to_string()))?,
                     ),
                     None => None,
                 };
 
                 Type::Bytes(len)
             }
-            _ => return Err(ParseTypeError::Invalid(s.to_string())),
+            _ => return Err(ParseTypeMessage::Invalid(s.to_string()).into()),
         };
 
         Ok(ty)

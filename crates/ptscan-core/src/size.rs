@@ -59,16 +59,23 @@ impl Size {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("failed to parse size")]
-pub struct ParseError;
+#[derive(because::Error)]
+pub struct ParseError {
+    message: ParseMessage,
+}
+
+#[derive(because::Message)]
+#[message("failed to parse size")]
+struct ParseMessage;
 
 impl str::FromStr for Size {
     type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let s = s.strip_prefix("0x").unwrap_or(s);
-        Ok(Size(u64::from_str_radix(s, 16).map_err(|_| ParseError)?))
+        Ok(Size(
+            u64::from_str_radix(s, 16).map_err(|_| ParseError::from(ParseMessage))?,
+        ))
     }
 }
 

@@ -1,5 +1,3 @@
-use std::io;
-
 use super::utils;
 use crate::{error::Error, system::Thread, ProcessId};
 
@@ -25,7 +23,7 @@ pub fn threads(_: ProcessId) -> Result<Threads, Error> {
     let handle = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
 
     if handle == INVALID_HANDLE_VALUE {
-        return Err(Error::System(io::Error::last_os_error()));
+        return Err(Error::last_system_error());
     }
 
     let handle = utils::Handle::new(handle);

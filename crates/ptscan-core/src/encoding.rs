@@ -3,20 +3,29 @@ use crate::{
 };
 use anyhow::bail;
 use std::{convert::TryFrom as _, fmt, str};
-use thiserror::Error;
 
 const READ_BUFFER_SIZE: usize = 0x100;
 
 /// The most bytes [`Encoding::stream_decode`] reads of a string.
 pub(crate) const MAX_STRING_SIZE: usize = READ_BUFFER_SIZE;
 
-#[derive(Debug, Error)]
-#[error("encountered character in target encoding: {0:?}")]
-pub struct UnmappableCharacter(char);
+#[derive(because::Error)]
+pub struct UnmappableCharacter {
+    message: UnmappableMessage,
+}
 
-#[derive(Debug, thiserror::Error)]
-#[error("bad encoding: {0}")]
-pub struct ParseEncodingError(String);
+#[derive(because::Message)]
+#[message("encountered character in target encoding: {0:?}")]
+struct UnmappableMessage(char);
+
+#[derive(because::Error)]
+pub struct ParseEncodingError {
+    message: ParseEncodingMessage,
+}
+
+#[derive(because::Message)]
+#[message("bad encoding: {0}")]
+struct ParseEncodingMessage(String);
 
 /// The encoding for a string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -98,7 +107,7 @@ impl Encoding {
                 EncoderResult::OutputFull => {
                     buf.reserve(READ_BUFFER_SIZE);
                 }
-                EncoderResult::Unmappable(c) => return Err(UnmappableCharacter(c)),
+                EncoderResult::Unmappable(c) => return Err(UnmappableMessage(c).into()),
             }
         }
 
@@ -238,7 +247,7 @@ impl str::FromStr for Encoding {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match encoding_rs::Encoding::for_label(s.as_bytes()) {
             Some(encoding) => Ok(Self(encoding)),
-            None => Err(ParseEncodingError(s.to_string())),
+            None => Err(ParseEncodingMessage(s.to_string()).into()),
         }
     }
 }

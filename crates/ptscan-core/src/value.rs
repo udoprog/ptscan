@@ -1,5 +1,5 @@
 use crate::{
-    error::Error,
+    error::{Error, Message},
     utils::{EscapeString, Hex},
     Address, Encoding, PointerInfo, PointerWidth, Type,
 };
@@ -36,13 +36,23 @@ macro_rules! numeric_op {
     };
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("failed to convert bigint `{0}` into type {1}")]
-pub struct FromBigIntError(num_bigint::BigInt, Type);
+#[derive(because::Error)]
+pub struct FromBigIntError {
+    message: FromBigIntMessage,
+}
 
-#[derive(Debug, thiserror::Error)]
-#[error("failed to convert bigdecimal `{0}` into type {1}")]
-pub struct FromBigDecimalError(bigdecimal::BigDecimal, Type);
+#[derive(because::Message)]
+#[message("failed to convert bigint `{0}` into type {1}")]
+struct FromBigIntMessage(num_bigint::BigInt, Type);
+
+#[derive(because::Error)]
+pub struct FromBigDecimalError {
+    message: FromBigDecimalMessage,
+}
+
+#[derive(because::Message)]
+#[message("failed to convert bigdecimal `{0}` into type {1}")]
+struct FromBigDecimalMessage(bigdecimal::BigDecimal, Type);
 
 /// A single dynamic literal value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -362,7 +372,7 @@ impl Value {
             _ => return Ok(Value::None),
         };
 
-        let out = out.ok_or_else(|| FromBigIntError(value.clone(), ty))?;
+        let out = out.ok_or_else(|| FromBigIntError::from(FromBigIntMessage(value.clone(), ty)))?;
         Ok(out)
     }
 
@@ -379,7 +389,8 @@ impl Value {
             _ => return Ok(Value::None),
         };
 
-        let out = out.ok_or_else(|| FromBigDecimalError(value.clone(), ty))?;
+        let out =
+            out.ok_or_else(|| FromBigDecimalError::from(FromBigDecimalMessage(value.clone(), ty)))?;
         Ok(out)
     }
 
@@ -415,7 +426,7 @@ impl str::FromStr for Value {
 
         let mut it = s.split(['i', 'u']);
 
-        let base = it.next().ok_or(Error::ValueMissingBase)?;
+        let base = it.next().ok_or(Error::from(Message::ValueMissingBase))?;
 
         let (s, ty) = match it.next() {
             Some(suffix) => {

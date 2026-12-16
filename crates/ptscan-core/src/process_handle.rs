@@ -1,7 +1,8 @@
 //! High-level interface to processes.
 
 use crate::{
-    error::Error,
+    block_addresses::BlockMessage,
+    error::{Error, Message},
     filter_expr::FilterExpr,
     platform::{self, Thread},
     process::MemoryType,
@@ -204,16 +205,13 @@ impl ScanResults {
         marked: &BitSet,
     ) -> Result<(), BlockError> {
         if addresses.step() != self.addresses.step() {
-            return Err(BlockError::StepMismatch(
-                self.addresses.step(),
-                addresses.step(),
-            ));
+            return Err(BlockMessage::StepMismatch(self.addresses.step(), addresses.step()).into());
         }
 
         let removed = marked.count_below(self.len());
 
         if Some(addresses.len()) != self.len().checked_sub(removed) {
-            return Err(BlockError::Corrupt);
+            return Err(BlockMessage::Corrupt.into());
         }
 
         self.addresses = addresses;
@@ -403,7 +401,9 @@ impl ProcessHandle {
         let name = OsStr::new(name);
 
         for pid in system::processes()? {
-            let handle = match ProcessHandle::open(pid).with_context(|| Error::OpenProcess(pid))? {
+            let handle = match ProcessHandle::open(pid)
+                .with_context(|| Error::from(Message::OpenProcess(pid)))?
+            {
                 Some(handle) => handle,
                 // process cannot be opened.
                 None => continue,
@@ -540,16 +540,18 @@ impl ProcessHandle {
                 .query_information()
                 .get_context()
                 .build(id)
-                .with_context(|| Error::BuildThread(id))?;
+                .with_context(|| Error::from(Message::BuildThread(id)))?;
 
             // Threads whose stack the platform cannot find are left out.
             let stack = match thread.thread_stack(process) {
-                Err(e) if matches!(e.downcast_ref(), Some(Error::Unsupported)) => continue,
-                result => result.with_context(|| Error::ThreadStack(thread.thread_id()))?,
+                Err(e) if e.downcast_ref::<Error>().is_some_and(Error::is_unsupported) => continue,
+                result => {
+                    result.with_context(|| Error::from(Message::ThreadStack(thread.thread_id())))?
+                }
             };
 
             let stack_exit = Self::scan_for_exit(process, stack, kernel32)
-                .with_context(|| Error::ScanForExit)?;
+                .with_context(|| Error::from(Message::ScanForExit))?;
 
             threads.push(ProcessThread {
                 id,
@@ -1324,7 +1326,7 @@ impl ProcessHandle {
                     TypeHint::Explicit(value_type),
                     TypeHint::NoHint,
                 )?
-                .ok_or_else(|| Error::TypeInference(expr.clone()))?;
+                .ok_or_else(|| Error::from(Message::TypeInference(Box::new(expr.clone()))))?;
 
             let typed = expr.type_check(self, value_type, value_type, value_type, expr_type)?;
             exprs.insert(value_type, typed);
@@ -2148,6 +2150,7 @@ impl fmt::Display for ProcessThread {
 #[cfg(test)]
 mod tests {
     use super::ScanResults;
+    use crate::block_addresses::BlockMessage;
     use crate::{Address, BitSet, BlockAddresses, ScanValues, Type, Value, Values};
 
     fn block(addresses: Vec<Address>) -> BlockAddresses {
@@ -2299,13 +2302,13 @@ mod tests {
         // Wrong length or step: nothing changes.
         assert_eq!(
             results.retain_with(block(addresses.clone()), &marked),
-            Err(crate::BlockError::Corrupt)
+            Err(BlockMessage::Corrupt.into())
         );
         let other_step =
             BlockAddresses::from_sorted(8, kept.iter().map(|&i| addresses[i])).unwrap();
         assert_eq!(
             results.retain_with(other_step, &marked),
-            Err(crate::BlockError::StepMismatch(4, 8))
+            Err(BlockMessage::StepMismatch(4, 8).into())
         );
         assert_eq!(results.len(), 20);
         assert_eq!(results.last().len(), 20);

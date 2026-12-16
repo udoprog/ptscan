@@ -385,7 +385,8 @@ pub(crate) fn solve(
     lhs: TypeHint,
     rhs: TypeHint,
 ) -> anyhow::Result<TypeHint> {
-    lhs.solve(rhs).map_err(|TypeSolveError(lhs, rhs)| {
+    lhs.solve(rhs).map_err(|e: TypeSolveError| {
+        let (lhs, rhs) = e.types();
         anyhow!("incompatible types in expression: {} {} {}", lhs, op, rhs)
     })
 }

@@ -580,8 +580,8 @@ impl Shared {
 
 /// Why the value expression could not be evaluated for the results.
 fn value_error_message(expr: &ValueExpr, error: &anyhow::Error) -> String {
-    match error.downcast_ref() {
-        Some(ptscan_core::Error::TypeInference(..)) => format!(
+    match error.downcast_ref::<ptscan_core::Error>() {
+        Some(e) if e.is_type_inference() => format!(
             "Value `{expr}` failed: its type is unknown, name one with `as`, such as `*value as u32`"
         ),
         _ => format!("Value `{expr}` failed: {error:#}"),
@@ -595,7 +595,10 @@ pub(crate) fn refresh_modules(handle: &RwLock<ProcessHandle>) -> Result<()> {
         // Threads only name stack-relative results, so a platform without
         // thread listing scans without them.
         let threads = match handle.get_threads_with_modules(&modules) {
-            Err(e) if matches!(e.downcast_ref(), Some(ptscan_core::Error::Unsupported)) => {
+            Err(e)
+                if e.downcast_ref::<ptscan_core::Error>()
+                    .is_some_and(ptscan_core::Error::is_unsupported) =>
+            {
                 Vec::new()
             }
             result => result?,

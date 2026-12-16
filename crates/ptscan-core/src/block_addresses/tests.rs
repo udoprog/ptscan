@@ -218,28 +218,37 @@ fn empty() {
 
 #[test]
 fn errors() {
-    assert_eq!(BlockAddresses::new(0).unwrap_err(), BlockError::ZeroStep);
+    assert_eq!(
+        BlockAddresses::new(0).unwrap_err().message,
+        BlockMessage::ZeroStep
+    );
 
     let mut b = BlockAddressesBuilder::new(4).unwrap();
     b.push(Address(8)).unwrap();
     assert!(matches!(
-        b.push(Address(8)),
-        Err(BlockError::Unsorted { .. })
+        b.push(Address(8)).map_err(|e| e.message),
+        Err(BlockMessage::Unsorted { .. })
     ));
     assert!(matches!(
-        b.push(Address(4)),
-        Err(BlockError::Unsorted { .. })
+        b.push(Address(4)).map_err(|e| e.message),
+        Err(BlockMessage::Unsorted { .. })
     ));
     assert!(matches!(
-        b.push(Address(10)),
-        Err(BlockError::Misaligned { .. })
+        b.push(Address(10)).map_err(|e| e.message),
+        Err(BlockMessage::Misaligned { .. })
     ));
 
     let other = build(8, &[16]);
-    assert_eq!(b.append(&other), Err(BlockError::StepMismatch(4, 8)));
+    assert_eq!(
+        b.append(&other).map_err(|e| e.message),
+        Err(BlockMessage::StepMismatch(4, 8))
+    );
 
     let other = build(4, &[8, 12]);
-    assert!(matches!(b.append(&other), Err(BlockError::Unsorted { .. })));
+    assert!(matches!(
+        b.append(&other).map_err(|e| e.message),
+        Err(BlockMessage::Unsorted { .. })
+    ));
 
     b.push(Address(12)).unwrap();
     assert_eq!(collect(&b.finish().unwrap()), vec![8, 12]);

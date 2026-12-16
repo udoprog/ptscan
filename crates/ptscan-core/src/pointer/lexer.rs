@@ -1,11 +1,14 @@
 use crate::{Address, Offset, Sign, Size};
 use std::{borrow::Cow, fmt, str};
-use thiserror::Error;
 
-#[derive(Debug, Error)]
-#[error("{description} at position {pos}")]
+#[derive(because::Error)]
 pub struct Error {
-    /// Description of the error.
+    message: Message,
+}
+
+#[derive(because::Message)]
+#[message("{description} at position {pos}")]
+struct Message {
     description: Cow<'static, str>,
     /// Offset into the expression which caused the error.
     pos: usize,
@@ -14,8 +17,10 @@ pub struct Error {
 impl Error {
     pub fn new(description: impl Into<Cow<'static, str>>, pos: usize) -> Self {
         Self {
-            description: description.into(),
-            pos,
+            message: Message {
+                description: description.into(),
+                pos,
+            },
         }
     }
 }

@@ -2,12 +2,15 @@ use crate::Type;
 use bigdecimal::BigDecimal;
 use num_bigint::BigInt;
 use std::{borrow::Cow, fmt, str};
-use thiserror::Error;
 
-#[derive(Debug, Error)]
-#[error("{description} at position {pos}")]
+#[derive(because::Error)]
 pub struct Error {
-    /// Description of the error.
+    message: Message,
+}
+
+#[derive(because::Message)]
+#[message("{description} at position {pos}")]
+struct Message {
     description: Cow<'static, str>,
     /// Offset into the expression which caused the error.
     pos: usize,
@@ -16,13 +19,15 @@ pub struct Error {
 impl Error {
     pub fn new(description: impl Into<Cow<'static, str>>, pos: usize) -> Self {
         Self {
-            description: description.into(),
-            pos,
+            message: Message {
+                description: description.into(),
+                pos,
+            },
         }
     }
 
     pub fn pos(&self) -> usize {
-        self.pos
+        self.message.pos
     }
 }
 
@@ -232,10 +237,7 @@ impl<'a> Lexer<'a> {
 
                 let c = self
                     .decode_unicode4()
-                    .map_err(|(description, offset)| Error {
-                        description: description.into(),
-                        pos: seq_start + offset,
-                    })?;
+                    .map_err(|(description, offset)| Error::new(description, seq_start + offset))?;
 
                 return Ok(c);
             }

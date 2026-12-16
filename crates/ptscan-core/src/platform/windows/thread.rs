@@ -1,7 +1,10 @@
-use std::{convert::TryFrom, fmt, io, mem, sync::Arc};
+use std::{convert::TryFrom, fmt, mem, sync::Arc};
 
 use super::utils;
-use crate::{error::Error, process, Address, AddressRange, ThreadId};
+use crate::{
+    error::{Error, Message},
+    process, Address, AddressRange, ThreadId,
+};
 
 use anyhow::bail;
 use windows_sys::{
@@ -103,7 +106,7 @@ impl Thread {
         };
 
         if status != 0 {
-            return Err(Error::ThreadTebError(status));
+            return Err(Error::from(Message::ThreadTebError(status)));
         }
 
         let base = Address::try_from(thread_info.TebBaseAddress)?;
@@ -226,7 +229,7 @@ impl OpenThreadBuilder {
             unsafe { Threading::OpenThread(self.desired_access, self.inherit_handles, thread_id) };
 
         if handle.is_null() {
-            return Err(Error::System(io::Error::last_os_error()));
+            return Err(Error::last_system_error());
         }
 
         let handle = Arc::new(utils::Handle::new(handle));

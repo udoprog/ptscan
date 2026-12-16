@@ -1,8 +1,10 @@
 use std::{convert::TryFrom, ffi::OsString, fmt, io, slice, sync::Arc};
 
 use crate::{
-    error::Error, module, platform::RawProcess, Address, AddressRange, Endianness, PointerInfo,
-    ProcessId, Size, Type,
+    error::{Error, Message},
+    module,
+    platform::RawProcess,
+    Address, AddressRange, Endianness, PointerInfo, ProcessId, Size, Type,
 };
 
 use serde::{Deserialize, Serialize};
@@ -195,7 +197,7 @@ impl Process {
         let len = self.read_process_memory(address, buf)?;
 
         if len != buf.len() {
-            return Err(Error::ReadUnderflow);
+            return Err(Error::from(Message::ReadUnderflow));
         }
 
         Ok(out)

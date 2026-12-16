@@ -11,7 +11,7 @@ use std::{
 
 use self::elf::LoadSpan;
 use crate::{
-    error::Error,
+    error::{Error, Message},
     module::ModuleInfo,
     process::{MemoryInformation, MemoryProtect, MemoryState, MemoryType, OpenProcessBuilder},
     system, Address, AddressRange, Process, ProcessId, Size, ThreadId,
@@ -129,7 +129,8 @@ impl RawProcess {
             return Ok(true);
         }
 
-        let remote = usize::try_from(address.0).map_err(|_| Error::PointerConversionError)?;
+        let remote =
+            usize::try_from(address.0).map_err(|_| Error::from(Message::PointerConversionError))?;
 
         let local = libc::iovec {
             iov_base: buffer.as_ptr() as *mut libc::c_void,
@@ -189,7 +190,8 @@ impl RawProcess {
             return Ok(0);
         }
 
-        let remote = usize::try_from(address.0).map_err(|_| Error::PointerConversionError)?;
+        let remote =
+            usize::try_from(address.0).map_err(|_| Error::from(Message::PointerConversionError))?;
 
         let local = libc::iovec {
             iov_base: buffer.as_mut_ptr().cast(),
@@ -324,7 +326,7 @@ impl RawProcess {
             None => None,
         };
 
-        let map = map.ok_or(Error::Unsupported)??;
+        let map = map.ok_or(Error::from(Message::Unsupported))??;
         Ok(range(map.start, map.end))
     }
 }
@@ -586,13 +588,12 @@ impl ElfHeader {
 }
 
 pub(crate) fn process_unavailable(error: &Error) -> bool {
-    match error {
-        Error::System(e) => matches!(
+    error.io_error().is_some_and(|e| {
+        matches!(
             e.kind(),
             io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-        ),
-        _ => false,
-    }
+        )
+    })
 }
 
 pub fn processes() -> Result<Vec<ProcessId>, Error> {
@@ -679,7 +680,7 @@ impl Thread {
         self.thread_id
     }
 
-    /// The mapping holding the thread's stack. [`Error::Unsupported`] if it
+    /// The mapping holding the thread's stack. [`Error::is_unsupported`] if it
     /// cannot be found, which is when a thread other than the main thread is
     /// running rather than blocked.
     pub fn thread_stack(&self, process: &Process) -> anyhow::Result<AddressRange> {

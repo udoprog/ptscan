@@ -1,7 +1,6 @@
 use crate::{Address, Sign, Size};
 use serde::{Deserialize, Serialize};
 use std::{convert::TryFrom, fmt};
-use thiserror::Error;
 
 #[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Offset {
@@ -192,19 +191,24 @@ impl fmt::Debug for Offset {
     }
 }
 
-#[derive(Debug, Error)]
-#[error("out of range offset to integer type conversion attempted")]
-pub struct TryFromOffsetError(());
+#[derive(because::Error)]
+pub struct TryFromOffsetError {
+    message: TryFromOffsetMessage,
+}
+
+#[derive(because::Message)]
+#[message("out of range offset to integer type conversion attempted")]
+struct TryFromOffsetMessage;
 
 impl TryFrom<Offset> for usize {
     type Error = TryFromOffsetError;
 
     fn try_from(offset: Offset) -> Result<Self, Self::Error> {
         if offset.sign == Sign::Minus {
-            return Err(TryFromOffsetError(()));
+            return Err(TryFromOffsetError::from(TryFromOffsetMessage));
         }
 
-        usize::try_from(offset.offset.0).map_err(|_| TryFromOffsetError(()))
+        usize::try_from(offset.offset.0).map_err(|_| TryFromOffsetError::from(TryFromOffsetMessage))
     }
 }
 

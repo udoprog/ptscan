@@ -1,15 +1,23 @@
 //! Abstraction to help deal with virtual addresses.
 
-use crate::{error::Error, FollowablePointer, Offset, ProcessHandle, Sign, Size};
+use crate::{
+    error::{Error, Message},
+    FollowablePointer, Offset, ProcessHandle, Sign, Size,
+};
 
 use std::{
     convert::{TryFrom, TryInto},
     fmt, num, str,
 };
 
-#[derive(Debug, thiserror::Error)]
-#[error("failed to parse address")]
-pub struct ParseError;
+#[derive(because::Error)]
+pub struct ParseError {
+    message: ParseMessage,
+}
+
+#[derive(because::Message)]
+#[message("failed to parse address")]
+struct ParseMessage;
 
 #[derive(Clone, Default, Copy, PartialOrd, Ord, PartialEq, Eq, Hash)]
 #[repr(transparent)]
@@ -155,7 +163,9 @@ impl str::FromStr for Address {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let s = s.strip_prefix("0x").unwrap_or(s);
-        Ok(Address(u64::from_str_radix(s, 16).map_err(|_| ParseError)?))
+        Ok(Address(
+            u64::from_str_radix(s, 16).map_err(|_| ParseError::from(ParseMessage))?,
+        ))
     }
 }
 
@@ -244,7 +254,9 @@ impl TryFrom<usize> for Address {
 
     fn try_from(value: usize) -> Result<Self, Self::Error> {
         Ok(Address(
-            value.try_into().map_err(|_| Error::AddressConversion)?,
+            value
+                .try_into()
+                .map_err(|_| Error::from(Message::AddressConversion))?,
         ))
     }
 }
@@ -254,7 +266,9 @@ impl TryFrom<u128> for Address {
 
     fn try_from(value: u128) -> Result<Self, Self::Error> {
         Ok(Address(
-            value.try_into().map_err(|_| Error::AddressConversion)?,
+            value
+                .try_into()
+                .map_err(|_| Error::from(Message::AddressConversion))?,
         ))
     }
 }
@@ -264,7 +278,9 @@ impl TryFrom<i128> for Address {
 
     fn try_from(value: i128) -> Result<Self, Self::Error> {
         Ok(Address(
-            value.try_into().map_err(|_| Error::AddressConversion)?,
+            value
+                .try_into()
+                .map_err(|_| Error::from(Message::AddressConversion))?,
         ))
     }
 }
@@ -280,7 +296,9 @@ impl TryFrom<i64> for Address {
 
     fn try_from(value: i64) -> Result<Self, Self::Error> {
         Ok(Address(
-            value.try_into().map_err(|_| Error::AddressConversion)?,
+            value
+                .try_into()
+                .map_err(|_| Error::from(Message::AddressConversion))?,
         ))
     }
 }
@@ -296,7 +314,9 @@ impl TryFrom<i32> for Address {
 
     fn try_from(value: i32) -> Result<Self, Self::Error> {
         Ok(Address(
-            value.try_into().map_err(|_| Error::AddressConversion)?,
+            value
+                .try_into()
+                .map_err(|_| Error::from(Message::AddressConversion))?,
         ))
     }
 }
@@ -312,7 +332,9 @@ impl TryFrom<i16> for Address {
 
     fn try_from(value: i16) -> Result<Self, Self::Error> {
         Ok(Address(
-            value.try_into().map_err(|_| Error::AddressConversion)?,
+            value
+                .try_into()
+                .map_err(|_| Error::from(Message::AddressConversion))?,
         ))
     }
 }
@@ -328,7 +350,9 @@ impl TryFrom<i8> for Address {
 
     fn try_from(value: i8) -> Result<Self, Self::Error> {
         Ok(Address(
-            value.try_into().map_err(|_| Error::AddressConversion)?,
+            value
+                .try_into()
+                .map_err(|_| Error::from(Message::AddressConversion))?,
         ))
     }
 }
@@ -346,7 +370,7 @@ impl<T> TryFrom<*mut T> for Address {
         Ok(Address(
             (value as usize)
                 .try_into()
-                .map_err(|_| Error::AddressConversion)?,
+                .map_err(|_| Error::from(Message::AddressConversion))?,
         ))
     }
 }
@@ -358,7 +382,7 @@ impl<T> TryFrom<*const T> for Address {
         Ok(Address(
             (value as usize)
                 .try_into()
-                .map_err(|_| Error::AddressConversion)?,
+                .map_err(|_| Error::from(Message::AddressConversion))?,
         ))
     }
 }

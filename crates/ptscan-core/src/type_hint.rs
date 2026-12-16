@@ -1,9 +1,21 @@
 use crate::Type;
-use thiserror::Error;
 
-#[derive(Debug, Clone, Error)]
-#[error("conflicting types {0} and {1}")]
-pub struct TypeSolveError(pub Type, pub Type);
+#[derive(Clone, because::Error)]
+pub struct TypeSolveError {
+    message: Conflict,
+}
+
+#[derive(Clone, because::Message)]
+#[message("conflicting types {0} and {1}")]
+struct Conflict(Type, Type);
+
+impl TypeSolveError {
+    /// The two types which conflict.
+    pub fn types(&self) -> (Type, Type) {
+        let Conflict(lhs, rhs) = self.message;
+        (lhs, rhs)
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub enum TypeHint {
@@ -60,7 +72,7 @@ impl TypeHint {
         Ok(match (self, other) {
             (Self::Explicit(lhs), Self::Explicit(rhs)) => {
                 if lhs != rhs {
-                    return Err(TypeSolveError(lhs, rhs));
+                    return Err(Conflict(lhs, rhs).into());
                 }
 
                 TypeHint::Explicit(lhs)

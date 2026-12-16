@@ -26,19 +26,24 @@ const BLOCK_MASK: u64 = (1 << BLOCK_SHIFT) - 1;
 const BITMAP_FLAG: u64 = 1 << 63;
 
 /// Errors raised when building or appending to [`BlockAddresses`].
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum BlockError {
-    #[error("step must be non-zero")]
+#[derive(Clone, PartialEq, Eq, because::Error)]
+pub struct BlockError {
+    message: BlockMessage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, because::Message)]
+pub(crate) enum BlockMessage {
+    #[message("step must be non-zero")]
     ZeroStep,
-    #[error("address {address} is not after {previous}")]
+    #[message("address {address} is not after {previous}")]
     Unsorted { previous: Address, address: Address },
-    #[error("address {address} is not aligned to step {step}")]
+    #[message("address {address} is not aligned to step {step}")]
     Misaligned { address: Address, step: u64 },
-    #[error("cannot combine address sets with steps {0} and {1}")]
+    #[message("cannot combine address sets with steps {0} and {1}")]
     StepMismatch(u64, u64),
-    #[error("address set is too large to encode")]
+    #[message("address set is too large to encode")]
     Overflow,
-    #[error("address set is corrupt")]
+    #[message("address set is corrupt")]
     Corrupt,
 }
 
@@ -236,10 +241,10 @@ impl BlockAddresses {
             builder.pending_block = block.base >> BLOCK_SHIFT;
 
             for (k, slot) in block.slots().enumerate() {
-                let index = block.rank.checked_add(k).ok_or(BlockError::Overflow)?;
+                let index = block.rank.checked_add(k).ok_or(BlockMessage::Overflow)?;
 
                 if keep(index) {
-                    let slot = u16::try_from(slot.0).map_err(|_| BlockError::Corrupt)?;
+                    let slot = u16::try_from(slot.0).map_err(|_| BlockMessage::Corrupt)?;
                     builder.pending.push(slot);
                 }
             }
@@ -338,7 +343,7 @@ impl BlockAddressesBuilder {
     /// Construct a builder for the given scan step.
     pub fn new(step: u64) -> Result<Self, BlockError> {
         if step == 0 {
-            return Err(BlockError::ZeroStep);
+            return Err(BlockMessage::ZeroStep.into());
         }
 
         Ok(Self {
@@ -369,15 +374,16 @@ impl BlockAddressesBuilder {
 
         if let Some(previous) = self.last {
             if address <= previous {
-                return Err(BlockError::Unsorted { previous, address });
+                return Err(BlockMessage::Unsorted { previous, address }.into());
             }
         }
 
         if value & ((1u64 << self.shift) - 1) != 0 {
-            return Err(BlockError::Misaligned {
+            return Err(BlockMessage::Misaligned {
                 address,
                 step: self.step,
-            });
+            }
+            .into());
         }
 
         let block = value >> BLOCK_SHIFT;
@@ -391,8 +397,8 @@ impl BlockAddressesBuilder {
             self.reopen_last(block)?;
         }
 
-        let slot =
-            u16::try_from((value & BLOCK_MASK) >> self.shift).map_err(|_| BlockError::Overflow)?;
+        let slot = u16::try_from((value & BLOCK_MASK) >> self.shift)
+            .map_err(|_| BlockMessage::Overflow)?;
         self.pending_block = block;
         self.pending.push(slot);
         self.last = Some(address);
@@ -404,7 +410,7 @@ impl BlockAddressesBuilder {
     /// address is merged; every other block is copied without re-encoding.
     pub fn append(&mut self, other: &BlockAddresses) -> Result<(), BlockError> {
         if other.step != self.step {
-            return Err(BlockError::StepMismatch(self.step, other.step));
+            return Err(BlockMessage::StepMismatch(self.step, other.step).into());
         }
 
         let Some(first) = other.first() else {
@@ -413,10 +419,11 @@ impl BlockAddressesBuilder {
 
         if let Some(previous) = self.last {
             if first <= previous {
-                return Err(BlockError::Unsorted {
+                return Err(BlockMessage::Unsorted {
                     previous,
                     address: first,
-                });
+                }
+                .into());
             }
         }
 
@@ -427,7 +434,7 @@ impl BlockAddressesBuilder {
         }
 
         if !self.pending.is_empty() && first.0 >> BLOCK_SHIFT == self.pending_block {
-            let block = other.block(0).ok_or(BlockError::Corrupt)?;
+            let block = other.block(0).ok_or(BlockMessage::Corrupt)?;
 
             for address in block.iter() {
                 self.push(address)?;
@@ -444,22 +451,22 @@ impl BlockAddressesBuilder {
 
         let rank_base = head.rank;
         let data_base = head.data;
-        let rank_offset = u64::try_from(self.len).map_err(|_| BlockError::Overflow)?;
-        let data_offset = u64::try_from(self.data.len()).map_err(|_| BlockError::Overflow)?;
+        let rank_offset = u64::try_from(self.len).map_err(|_| BlockMessage::Overflow)?;
+        let data_offset = u64::try_from(self.data.len()).map_err(|_| BlockMessage::Overflow)?;
 
-        let tail = other.headers.get(start..).ok_or(BlockError::Corrupt)?;
+        let tail = other.headers.get(start..).ok_or(BlockMessage::Corrupt)?;
         self.headers.reserve(tail.len());
 
         for h in tail {
-            let rank = u64::from(h.rank.checked_sub(rank_base).ok_or(BlockError::Corrupt)?)
+            let rank = u64::from(h.rank.checked_sub(rank_base).ok_or(BlockMessage::Corrupt)?)
                 .checked_add(rank_offset)
                 .and_then(|r| u32::try_from(r).ok())
-                .ok_or(BlockError::Overflow)?;
+                .ok_or(BlockMessage::Overflow)?;
 
-            let data = u64::from(h.data.checked_sub(data_base).ok_or(BlockError::Corrupt)?)
+            let data = u64::from(h.data.checked_sub(data_base).ok_or(BlockMessage::Corrupt)?)
                 .checked_add(data_offset)
                 .and_then(|d| u32::try_from(d).ok())
-                .ok_or(BlockError::Overflow)?;
+                .ok_or(BlockMessage::Overflow)?;
 
             self.headers.push(Header {
                 key: h.key,
@@ -468,15 +475,15 @@ impl BlockAddressesBuilder {
             });
         }
 
-        let data_base = usize::try_from(data_base).map_err(|_| BlockError::Corrupt)?;
-        let bytes = other.data.get(data_base..).ok_or(BlockError::Corrupt)?;
+        let data_base = usize::try_from(data_base).map_err(|_| BlockMessage::Corrupt)?;
+        let bytes = other.data.get(data_base..).ok_or(BlockMessage::Corrupt)?;
         self.data.extend_from_slice(bytes);
 
         let copied = usize::try_from(rank_base)
             .ok()
             .and_then(|r| other.len.checked_sub(r))
-            .ok_or(BlockError::Corrupt)?;
-        self.len = self.len.checked_add(copied).ok_or(BlockError::Overflow)?;
+            .ok_or(BlockMessage::Corrupt)?;
+        self.len = self.len.checked_add(copied).ok_or(BlockMessage::Overflow)?;
         self.last = other.last();
         Ok(())
     }
@@ -514,14 +521,14 @@ impl BlockAddressesBuilder {
             return Ok(());
         }
 
-        let rank = usize::try_from(header.rank).map_err(|_| BlockError::Corrupt)?;
-        let len = self.len.checked_sub(rank).ok_or(BlockError::Corrupt)?;
-        let start = usize::try_from(header.data).map_err(|_| BlockError::Corrupt)?;
-        let size = data_size(header.encoding(), len, self.shift).ok_or(BlockError::Corrupt)?;
+        let rank = usize::try_from(header.rank).map_err(|_| BlockMessage::Corrupt)?;
+        let len = self.len.checked_sub(rank).ok_or(BlockMessage::Corrupt)?;
+        let start = usize::try_from(header.data).map_err(|_| BlockMessage::Corrupt)?;
+        let size = data_size(header.encoding(), len, self.shift).ok_or(BlockMessage::Corrupt)?;
         let data = self
             .data
-            .get(start..start.checked_add(size).ok_or(BlockError::Corrupt)?)
-            .ok_or(BlockError::Corrupt)?;
+            .get(start..start.checked_add(size).ok_or(BlockMessage::Corrupt)?)
+            .ok_or(BlockMessage::Corrupt)?;
 
         let decoded = Block {
             base: 0,
@@ -535,7 +542,7 @@ impl BlockAddressesBuilder {
         self.pending.clear();
 
         for slot in decoded.iter() {
-            let slot = u16::try_from(slot.0).map_err(|_| BlockError::Corrupt)?;
+            let slot = u16::try_from(slot.0).map_err(|_| BlockMessage::Corrupt)?;
             self.pending.push(slot);
         }
 
@@ -553,22 +560,26 @@ impl BlockAddressesBuilder {
         }
 
         let count = self.pending.len();
-        let rank = u32::try_from(self.len).map_err(|_| BlockError::Overflow)?;
-        let data = u32::try_from(self.data.len()).map_err(|_| BlockError::Overflow)?;
+        let rank = u32::try_from(self.len).map_err(|_| BlockMessage::Overflow)?;
+        let data = u32::try_from(self.data.len()).map_err(|_| BlockMessage::Overflow)?;
 
         let offsets =
-            data_size(Encoding::Offsets, count, self.shift).ok_or(BlockError::Overflow)?;
-        let bitmap = data_size(Encoding::Bitmap, count, self.shift).ok_or(BlockError::Overflow)?;
+            data_size(Encoding::Offsets, count, self.shift).ok_or(BlockMessage::Overflow)?;
+        let bitmap =
+            data_size(Encoding::Bitmap, count, self.shift).ok_or(BlockMessage::Overflow)?;
 
         let key = if bitmap < offsets {
             let start = self.data.len();
-            let end = start.checked_add(bitmap).ok_or(BlockError::Overflow)?;
+            let end = start.checked_add(bitmap).ok_or(BlockMessage::Overflow)?;
             self.data.resize(end, 0);
-            let bits = self.data.get_mut(start..end).ok_or(BlockError::Overflow)?;
+            let bits = self
+                .data
+                .get_mut(start..end)
+                .ok_or(BlockMessage::Overflow)?;
 
             for &slot in &self.pending {
                 let slot = usize::from(slot);
-                let byte = bits.get_mut(slot / 8).ok_or(BlockError::Overflow)?;
+                let byte = bits.get_mut(slot / 8).ok_or(BlockMessage::Overflow)?;
                 *byte |= 1 << (slot % 8);
             }
 
@@ -584,7 +595,7 @@ impl BlockAddressesBuilder {
         };
 
         self.headers.push(Header { key, rank, data });
-        self.len = self.len.checked_add(count).ok_or(BlockError::Overflow)?;
+        self.len = self.len.checked_add(count).ok_or(BlockMessage::Overflow)?;
         self.pending.clear();
         Ok(())
     }

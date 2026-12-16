@@ -1,7 +1,12 @@
 use crate::{
-    error::Error, process::MemoryInformation, scanner, utils::EscapeString, value,
-    value_expr::solve, AddressRange, Aligned, PointerInfo, ProcessInfo, Proxy, Scanner, Type,
-    TypeHint, TypeSolveError, TypedValueExpr, Unaligned, Value, ValueExpr, ValueRef,
+    error::{Error, Message},
+    process::MemoryInformation,
+    scanner,
+    utils::EscapeString,
+    value,
+    value_expr::solve,
+    AddressRange, Aligned, PointerInfo, ProcessInfo, Proxy, Scanner, Type, TypeHint,
+    TypedValueExpr, Unaligned, Value, ValueExpr, ValueRef,
 };
 use anyhow::bail;
 use std::fmt;
@@ -350,7 +355,7 @@ impl Binary {
         )?;
 
         let expr_type = solve(op, lhs_type, rhs_type)?
-            .ok_or_else(|| Error::BinaryTypeInference(self.clone()))?;
+            .ok_or_else(|| Error::from(Message::BinaryTypeInference(Box::new(self.clone()))))?;
 
         let lhs = lhs.type_check(pointer, initial_type, last_type, value_type, expr_type)?;
         let rhs = rhs.type_check(pointer, initial_type, last_type, value_type, expr_type)?;
@@ -1046,7 +1051,7 @@ impl IsPointer {
                 TypeHint::Explicit(value_type),
                 TypeHint::NoHint,
             )?
-            .ok_or_else(|| Error::TypeInference(self.expr.clone()))?;
+            .ok_or_else(|| Error::from(Message::TypeInference(Box::new(self.expr.clone()))))?;
 
         let expr = self
             .expr
@@ -1121,7 +1126,7 @@ impl IsType {
                 TypeHint::Explicit(value_type),
                 TypeHint::NoHint,
             )?
-            .ok_or_else(|| Error::TypeInference(expr.clone()))?;
+            .ok_or_else(|| Error::from(Message::TypeInference(Box::new(expr.clone()))))?;
 
         let expr = expr.type_check(pointer, initial_type, last_type, value_type, expr_type)?;
 
@@ -1195,7 +1200,7 @@ impl IsNan {
                 TypeHint::Explicit(value_type),
                 TypeHint::NoHint,
             )?
-            .ok_or_else(|| Error::TypeInference(self.expr.clone()))?;
+            .ok_or_else(|| Error::from(Message::TypeInference(Box::new(self.expr.clone()))))?;
 
         let expr = self
             .expr
@@ -1328,7 +1333,7 @@ impl Regex {
                 TypeHint::Explicit(value_type),
                 TypeHint::NoHint,
             )?
-            .ok_or_else(|| Error::TypeInference(self.expr.clone()))?;
+            .ok_or_else(|| Error::from(Message::TypeInference(Box::new(self.expr.clone()))))?;
 
         let expr = self
             .expr
@@ -1410,12 +1415,13 @@ fn collection_value_type_of(
 
 /// Solve two types of `value` found in `expr`.
 fn solve_value(a: TypeHint, b: TypeHint, expr: &impl fmt::Display) -> anyhow::Result<TypeHint> {
-    match (a.solve(b), a.option(), b.option()) {
-        (Err(TypeSolveError(a, b)), ..) | (Ok(TypeHint::NoHint), Some(a), Some(b)) => {
-            bail!("conflicting types for value: {} and {} in: {}", a, b, expr)
-        }
-        (Ok(hint), ..) => Ok(hint),
-    }
+    let (a, b) = match (a.solve(b), a.option(), b.option()) {
+        (Err(e), ..) => e.types(),
+        (Ok(TypeHint::NoHint), Some(a), Some(b)) => (a, b),
+        (Ok(hint), ..) => return Ok(hint),
+    };
+
+    bail!("conflicting types for value: {} and {} in: {}", a, b, expr)
 }
 
 #[cfg(test)]

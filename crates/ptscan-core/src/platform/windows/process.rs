@@ -15,7 +15,7 @@ use windows_sys::{
 
 use super::{utils, Module};
 use crate::{
-    error::Error,
+    error::{Error, Message},
     process::{MemoryInformation, MemoryProtect, MemoryState, MemoryType, OpenProcessBuilder},
     Address, AddressRange, ProcessId, Size,
 };
@@ -147,7 +147,7 @@ impl RawProcess {
             memoryapi::MEM_FREE => MemoryState::Free,
             memoryapi::MEM_RESERVE => MemoryState::Reserve,
             state => {
-                return Err(Error::BadRegionState(state).into());
+                return Err(Error::from(Message::BadRegionState(state)).into());
             }
         };
 
@@ -157,7 +157,7 @@ impl RawProcess {
             (_, memoryapi::MEM_MAPPED) => Some(MemoryType::Mapped),
             (_, memoryapi::MEM_PRIVATE) => Some(MemoryType::Private),
             (_, ty) => {
-                return Err(Error::BadRegionType(ty).into());
+                return Err(Error::from(Message::BadRegionType(ty)).into());
             }
         };
 

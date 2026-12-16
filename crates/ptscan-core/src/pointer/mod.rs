@@ -1,23 +1,27 @@
-mod lexer;
+pub(crate) mod lexer;
 mod parser;
 #[cfg(test)]
 mod parser_tests;
 
 use crate::{
-    process_handle::ProcessHandle, utils::EscapeString, Address, Offset, PointerWidth, Sign, Size,
+    error::{Error, Message},
+    process_handle::ProcessHandle,
+    utils::EscapeString,
+    Address, Offset, PointerWidth, Sign, Size,
 };
+use because::Context as _;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Defines how you follow a pointer.
 pub trait FollowablePointer {
     /// Follow the pointer.
-    fn follow_default(&self, handle: &ProcessHandle) -> anyhow::Result<Option<Address>>;
+    fn follow_default(&self, handle: &ProcessHandle) -> Result<Option<Address>, Error>;
 
     /// Follow the pointer using a custom resolver.
-    fn follow<F>(&self, handle: &ProcessHandle, eval: F) -> anyhow::Result<Option<Address>>
+    fn follow<F>(&self, handle: &ProcessHandle, eval: F) -> Result<Option<Address>, Error>
     where
-        F: Fn(Address, &mut [u8]) -> anyhow::Result<usize>;
+        F: Fn(Address, &mut [u8]) -> Result<usize, Error>;
 }
 
 pub trait PointerInfo {
@@ -74,7 +78,7 @@ impl PortableBase {
     }
 
     /// Evaluate a pointer base, trying to translate it into an address.
-    pub fn eval(&self, handle: &ProcessHandle) -> anyhow::Result<Option<Address>> {
+    pub fn eval(&self, handle: &ProcessHandle) -> Result<Option<Address>, Error> {
         match *self {
             Self::Null => Ok(None),
             Self::Module {
@@ -147,7 +151,7 @@ impl Base {
     }
 
     /// Evaluate a pointer base, trying to translate it into an address.
-    pub fn eval(&self, handle: &ProcessHandle) -> anyhow::Result<Option<Address>> {
+    pub fn eval(&self, handle: &ProcessHandle) -> Result<Option<Address>, Error> {
         match *self {
             Self::Null => Ok(None),
             Self::Module { id, offset, .. } => match handle.modules.modules.get(usize::from(id)) {
@@ -166,19 +170,14 @@ impl From<Address> for Base {
 }
 
 impl FollowablePointer for Base {
-    fn follow_default(&self, handle: &ProcessHandle) -> anyhow::Result<Option<Address>> {
-        self.follow(handle, |a, buf| {
-            handle
-                .process
-                .read_process_memory(a, buf)
-                .map_err(Into::into)
-        })
+    fn follow_default(&self, handle: &ProcessHandle) -> Result<Option<Address>, Error> {
+        self.follow(handle, |a, buf| handle.process.read_process_memory(a, buf))
     }
 
     /// Try to evaluate the current location into an address.
-    fn follow<F>(&self, handle: &ProcessHandle, _: F) -> anyhow::Result<Option<Address>>
+    fn follow<F>(&self, handle: &ProcessHandle, _: F) -> Result<Option<Address>, Error>
     where
-        F: Fn(Address, &mut [u8]) -> anyhow::Result<usize>,
+        F: Fn(Address, &mut [u8]) -> Result<usize, Error>,
     {
         self.eval(handle)
     }
@@ -223,8 +222,8 @@ impl PortablePointer {
     }
 
     /// Parse a a string into a portable pointer.
-    pub fn parse(input: &str) -> Result<Self, anyhow::Error> {
-        let portable = self::parser::parse(input)?;
+    pub fn parse(input: &str) -> Result<Self, Error> {
+        let portable = self::parser::parse(input).context(Message::ParsePointer)?;
         Ok(portable)
     }
 
@@ -252,19 +251,14 @@ impl From<PortableBase> for PortablePointer {
 }
 
 impl FollowablePointer for PortablePointer {
-    fn follow_default(&self, handle: &ProcessHandle) -> anyhow::Result<Option<Address>> {
-        self.follow(handle, |a, buf| {
-            handle
-                .process
-                .read_process_memory(a, buf)
-                .map_err(Into::into)
-        })
+    fn follow_default(&self, handle: &ProcessHandle) -> Result<Option<Address>, Error> {
+        self.follow(handle, |a, buf| handle.process.read_process_memory(a, buf))
     }
 
     /// Try to evaluate the current location into an address.
-    fn follow<F>(&self, handle: &ProcessHandle, eval: F) -> anyhow::Result<Option<Address>>
+    fn follow<F>(&self, handle: &ProcessHandle, eval: F) -> Result<Option<Address>, Error>
     where
-        F: Fn(Address, &mut [u8]) -> anyhow::Result<usize>,
+        F: Fn(Address, &mut [u8]) -> Result<usize, Error>,
     {
         let address = match self.base.eval(handle)? {
             Some(address) => address,
@@ -362,19 +356,14 @@ impl From<Base> for Pointer {
 }
 
 impl FollowablePointer for Pointer {
-    fn follow_default(&self, handle: &ProcessHandle) -> anyhow::Result<Option<Address>> {
-        self.follow(handle, |a, buf| {
-            handle
-                .process
-                .read_process_memory(a, buf)
-                .map_err(Into::into)
-        })
+    fn follow_default(&self, handle: &ProcessHandle) -> Result<Option<Address>, Error> {
+        self.follow(handle, |a, buf| handle.process.read_process_memory(a, buf))
     }
 
     /// Try to evaluate the current location into an address.
-    fn follow<F>(&self, handle: &ProcessHandle, eval: F) -> anyhow::Result<Option<Address>>
+    fn follow<F>(&self, handle: &ProcessHandle, eval: F) -> Result<Option<Address>, Error>
     where
-        F: Fn(Address, &mut [u8]) -> anyhow::Result<usize>,
+        F: Fn(Address, &mut [u8]) -> Result<usize, Error>,
     {
         let address = match self.base.eval(handle)? {
             Some(address) => address,

@@ -1,5 +1,5 @@
 use crate::{
-    error::{Error, Message},
+    error::{Error, Message, ProcessError},
     process::MemoryInformation,
     scanner,
     utils::EscapeString,
@@ -8,7 +8,7 @@ use crate::{
     AddressRange, Aligned, PointerInfo, ProcessInfo, Proxy, Scanner, Type, TypeHint,
     TypedValueExpr, Unaligned, Value, ValueExpr, ValueRef,
 };
-use anyhow::bail;
+use because::Context as _;
 use std::fmt;
 
 pub use self::filter_op::FilterOp;
@@ -71,12 +71,12 @@ pub enum FilterExpr {
 
 impl FilterExpr {
     /// Parse a a string into a filter.
-    pub fn parse(input: &str, process: &impl ProcessInfo) -> anyhow::Result<Self> {
-        let expr = parser::parse_filter(input)?;
+    pub fn parse(input: &str, process: &impl ProcessInfo) -> Result<Self, Error> {
+        let expr = parser::parse_filter(input).context(Message::ParseFilter)?;
         expr.into_filter(process)
     }
 
-    pub fn pointer(expr: ValueExpr, process: &impl ProcessInfo) -> anyhow::Result<Self> {
+    pub fn pointer(expr: ValueExpr, process: &impl ProcessInfo) -> Result<Self, Error> {
         Ok(Self::IsPointer(IsPointer::new(expr, process)?))
     }
 
@@ -86,7 +86,7 @@ impl FilterExpr {
         initial_type: Type,
         last_type: Type,
         value_type: Type,
-    ) -> anyhow::Result<TypedFilterExpr<'_>> {
+    ) -> Result<TypedFilterExpr<'_>, Error> {
         Ok(match self {
             Self::Binary(m) => TypedFilterExpr::Binary(m.type_check(
                 pointer,
@@ -134,7 +134,7 @@ impl FilterExpr {
         &self,
         pointer: &impl PointerInfo,
         cast_type: TypeHint,
-    ) -> anyhow::Result<TypeHint> {
+    ) -> Result<TypeHint, Error> {
         match self {
             Self::Binary(m) => m.value_type_of(pointer, cast_type),
             Self::All(m) => m.value_type_of(pointer, cast_type),
@@ -155,7 +155,7 @@ impl FilterExpr {
         &self,
         pointer: &impl PointerInfo,
         value_type: Type,
-    ) -> anyhow::Result<Option<Special>> {
+    ) -> Result<Option<Special>, Error> {
         match self {
             Self::Binary(m) => m.special(pointer, value_type),
             Self::All(m) => m.special(pointer, value_type),
@@ -191,7 +191,7 @@ impl FilterExpr {
         alignment: Option<usize>,
         pointer: &P,
         value_type: Type,
-    ) -> anyhow::Result<Option<Box<dyn Scanner>>>
+    ) -> Result<Option<Box<dyn Scanner>>, Error>
     where
         P: PointerInfo,
     {
@@ -237,7 +237,7 @@ impl TypedFilterExpr<'_> {
         initial: ValueRef<'_>,
         last: ValueRef<'_>,
         proxy: &mut impl Proxy,
-    ) -> anyhow::Result<Test> {
+    ) -> Result<Test, Error> {
         match self {
             Self::Binary(m) => m.test(initial, last, proxy),
             Self::All(m) => m.test(initial, last, proxy),
@@ -260,7 +260,7 @@ impl TypedBinary<'_> {
         initial: ValueRef<'_>,
         last: ValueRef<'_>,
         proxy: &mut impl Proxy,
-    ) -> anyhow::Result<Test> {
+    ) -> Result<Test, Error> {
         let Self(op, lhs, rhs) = self;
 
         let lhs = lhs.eval(initial, last, proxy)?;
@@ -333,7 +333,7 @@ impl Binary {
         initial_type: Type,
         last_type: Type,
         value_type: Type,
-    ) -> anyhow::Result<TypedBinary<'_>> {
+    ) -> Result<TypedBinary<'_>, Error> {
         use self::TypeHint::*;
 
         let Self(op, lhs, rhs) = self;
@@ -367,7 +367,7 @@ impl Binary {
         &self,
         pointer: &impl PointerInfo,
         cast_type: TypeHint,
-    ) -> anyhow::Result<TypeHint> {
+    ) -> Result<TypeHint, Error> {
         use self::TypeHint::*;
 
         let Binary(op, lhs, rhs) = self;
@@ -386,7 +386,7 @@ impl Binary {
         &self,
         pointer: &impl PointerInfo,
         value_type: Type,
-    ) -> anyhow::Result<Option<Special>> {
+    ) -> Result<Option<Special>, Error> {
         let self::Binary(op, lhs, rhs) = self;
 
         if let Some(special) = deref_special(lhs, pointer).or_else(|| deref_special(rhs, pointer)) {
@@ -434,7 +434,7 @@ impl Binary {
         &self,
         pointer: &impl PointerInfo,
         value_type: Type,
-    ) -> anyhow::Result<Option<(FilterOp, value::Value)>> {
+    ) -> Result<Option<(FilterOp, value::Value)>, Error> {
         let self::Binary(op, lhs, rhs) = self;
 
         // NB: a cast to another type can make different values equal.
@@ -468,7 +468,7 @@ impl Binary {
         alignment: Option<usize>,
         pointer: &P,
         value_type: Type,
-    ) -> anyhow::Result<Option<Box<dyn Scanner>>>
+    ) -> Result<Option<Box<dyn Scanner>>, Error>
     where
         P: PointerInfo,
     {
@@ -776,7 +776,7 @@ impl TypedAll<'_> {
         initial: ValueRef<'_>,
         last: ValueRef<'_>,
         proxy: &mut impl Proxy,
-    ) -> anyhow::Result<Test> {
+    ) -> Result<Test, Error> {
         let mut result = Test::True;
 
         for m in &self.0 {
@@ -807,7 +807,7 @@ impl All {
         initial_type: Type,
         last_type: Type,
         value_type: Type,
-    ) -> anyhow::Result<TypedAll<'_>> {
+    ) -> Result<TypedAll<'_>, Error> {
         let mut all = Vec::new();
 
         for m in &self.0 {
@@ -821,7 +821,7 @@ impl All {
         &self,
         pointer: &impl PointerInfo,
         cast_type: TypeHint,
-    ) -> anyhow::Result<TypeHint> {
+    ) -> Result<TypeHint, Error> {
         collection_value_type_of(self, pointer, &self.0, cast_type)
     }
 
@@ -829,7 +829,7 @@ impl All {
         &self,
         pointer: &impl PointerInfo,
         value_type: Type,
-    ) -> anyhow::Result<Option<Special>> {
+    ) -> Result<Option<Special>, Error> {
         let mut all = Vec::new();
 
         for e in &self.0 {
@@ -890,7 +890,7 @@ impl TypedAny<'_> {
         initial: ValueRef<'_>,
         last: ValueRef<'_>,
         proxy: &mut impl Proxy,
-    ) -> anyhow::Result<Test> {
+    ) -> Result<Test, Error> {
         let mut result = Test::False;
 
         for m in &self.0 {
@@ -921,7 +921,7 @@ impl Any {
         initial_type: Type,
         last_type: Type,
         value_type: Type,
-    ) -> anyhow::Result<TypedAny<'_>> {
+    ) -> Result<TypedAny<'_>, Error> {
         let mut any = Vec::new();
 
         for m in &self.0 {
@@ -935,7 +935,7 @@ impl Any {
         &self,
         pointer: &impl PointerInfo,
         cast_type: TypeHint,
-    ) -> anyhow::Result<TypeHint> {
+    ) -> Result<TypeHint, Error> {
         collection_value_type_of(self, pointer, &self.0, cast_type)
     }
 
@@ -943,7 +943,7 @@ impl Any {
         &self,
         pointer: &impl PointerInfo,
         value_type: Type,
-    ) -> anyhow::Result<Option<Special>> {
+    ) -> Result<Option<Special>, Error> {
         let mut any = Vec::new();
 
         for e in &self.0 {
@@ -990,7 +990,7 @@ impl TypedIsPointer<'_> {
         initial: ValueRef<'_>,
         last: ValueRef<'_>,
         proxy: &mut impl Proxy,
-    ) -> anyhow::Result<Test> {
+    ) -> Result<Test, Error> {
         let value = self.expr.eval(initial, last, proxy)?;
 
         let address = match value {
@@ -1018,13 +1018,15 @@ pub struct IsPointer {
 }
 
 impl IsPointer {
-    pub fn new(expr: ValueExpr, process: &impl ProcessInfo) -> anyhow::Result<Self> {
+    pub fn new(expr: ValueExpr, process: &impl ProcessInfo) -> Result<Self, Error> {
         use crate::utils::IteratorExtension;
 
         let mut memory_regions = process
             .virtual_memory_regions()
             .only_relevant()
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(ProcessError::from)
+            .context(Message::MemoryRegions)?;
 
         memory_regions.sort_by_key(|m| m.range.base);
 
@@ -1041,7 +1043,7 @@ impl IsPointer {
         initial_type: Type,
         last_type: Type,
         value_type: Type,
-    ) -> anyhow::Result<TypedIsPointer<'_>> {
+    ) -> Result<TypedIsPointer<'_>, Error> {
         let expr_type = self
             .expr
             .type_of(
@@ -1063,7 +1065,7 @@ impl IsPointer {
         })
     }
 
-    fn value_type_of(&self, pointer: &impl PointerInfo, _: TypeHint) -> anyhow::Result<TypeHint> {
+    fn value_type_of(&self, pointer: &impl PointerInfo, _: TypeHint) -> Result<TypeHint, Error> {
         self.expr
             .value_type_of(pointer, TypeHint::Explicit(pointer.width().into_type()))
     }
@@ -1087,7 +1089,7 @@ impl TypedIsType<'_> {
         initial: ValueRef<'_>,
         last: ValueRef<'_>,
         proxy: &mut impl Proxy,
-    ) -> anyhow::Result<Test> {
+    ) -> Result<Test, Error> {
         let value = self.expr.eval(initial, last, proxy)?;
 
         if value.is_none() && self.ty != Type::None {
@@ -1105,7 +1107,7 @@ pub struct IsType {
 }
 
 impl IsType {
-    pub fn new(expr: ValueExpr, ty: Type) -> anyhow::Result<Self> {
+    pub fn new(expr: ValueExpr, ty: Type) -> Result<Self, Error> {
         Ok(Self { expr, ty })
     }
 
@@ -1115,7 +1117,7 @@ impl IsType {
         initial_type: Type,
         last_type: Type,
         value_type: Type,
-    ) -> anyhow::Result<TypedIsType<'_>> {
+    ) -> Result<TypedIsType<'_>, Error> {
         let Self { expr, ty } = self;
 
         let expr_type = expr
@@ -1133,7 +1135,7 @@ impl IsType {
         Ok(TypedIsType { expr, ty: *ty })
     }
 
-    fn value_type_of(&self, pointer: &impl PointerInfo, _: TypeHint) -> anyhow::Result<TypeHint> {
+    fn value_type_of(&self, pointer: &impl PointerInfo, _: TypeHint) -> Result<TypeHint, Error> {
         let context = match self.ty {
             // NB: says nothing about the type of what isn't none.
             Type::None => TypeHint::NoHint,
@@ -1161,7 +1163,7 @@ impl TypedIsNan<'_> {
         initial: ValueRef<'_>,
         last: ValueRef<'_>,
         proxy: &mut impl Proxy,
-    ) -> anyhow::Result<Test> {
+    ) -> Result<Test, Error> {
         let value = self.expr.eval(initial, last, proxy)?;
 
         let value = match value {
@@ -1180,7 +1182,7 @@ pub struct IsNan {
 }
 
 impl IsNan {
-    pub fn new(expr: ValueExpr) -> anyhow::Result<Self> {
+    pub fn new(expr: ValueExpr) -> Result<Self, Error> {
         Ok(Self { expr })
     }
 
@@ -1190,7 +1192,7 @@ impl IsNan {
         initial_type: Type,
         last_type: Type,
         value_type: Type,
-    ) -> anyhow::Result<TypedIsNan<'_>> {
+    ) -> Result<TypedIsNan<'_>, Error> {
         let expr_type = self
             .expr
             .type_of(
@@ -1209,7 +1211,7 @@ impl IsNan {
         Ok(TypedIsNan { expr })
     }
 
-    fn value_type_of(&self, pointer: &impl PointerInfo, _: TypeHint) -> anyhow::Result<TypeHint> {
+    fn value_type_of(&self, pointer: &impl PointerInfo, _: TypeHint) -> Result<TypeHint, Error> {
         self.expr
             .value_type_of(pointer, TypeHint::Implicit(Type::F32))
     }
@@ -1232,7 +1234,7 @@ impl TypedNot<'_> {
         initial: ValueRef<'_>,
         last: ValueRef<'_>,
         proxy: &mut impl Proxy,
-    ) -> anyhow::Result<Test> {
+    ) -> Result<Test, Error> {
         Ok(self.filter.test(initial, last, proxy)?.invert())
     }
 }
@@ -1249,7 +1251,7 @@ impl Not {
         initial_type: Type,
         last_type: Type,
         value_type: Type,
-    ) -> anyhow::Result<TypedNot<'_>> {
+    ) -> Result<TypedNot<'_>, Error> {
         let filter = self
             .filter
             .type_check(pointer, initial_type, last_type, value_type)?;
@@ -1263,7 +1265,7 @@ impl Not {
         &self,
         pointer: &impl PointerInfo,
         cast_type: TypeHint,
-    ) -> anyhow::Result<TypeHint> {
+    ) -> Result<TypeHint, Error> {
         self.filter.value_type_of(pointer, cast_type)
     }
 }
@@ -1292,7 +1294,7 @@ impl TypedRegex<'_> {
         initial: ValueRef<'_>,
         last: ValueRef<'_>,
         proxy: &mut impl Proxy,
-    ) -> anyhow::Result<Test> {
+    ) -> Result<Test, Error> {
         let value = self.expr.eval(initial, last, proxy)?;
 
         let bytes = match &value {
@@ -1323,7 +1325,7 @@ impl Regex {
         initial_type: Type,
         last_type: Type,
         value_type: Type,
-    ) -> anyhow::Result<TypedRegex<'_>> {
+    ) -> Result<TypedRegex<'_>, Error> {
         let expr_type = self
             .expr
             .type_of(
@@ -1345,7 +1347,7 @@ impl Regex {
         })
     }
 
-    fn value_type_of(&self, pointer: &impl PointerInfo, _: TypeHint) -> anyhow::Result<TypeHint> {
+    fn value_type_of(&self, pointer: &impl PointerInfo, _: TypeHint) -> Result<TypeHint, Error> {
         self.expr.value_type_of(
             pointer,
             TypeHint::Implicit(Type::String(Default::default())),
@@ -1390,7 +1392,7 @@ fn collection_value_type_of(
     pointer: &impl PointerInfo,
     exprs: &[FilterExpr],
     cast_type: TypeHint,
-) -> anyhow::Result<TypeHint> {
+) -> Result<TypeHint, Error> {
     use self::TypeHint::*;
 
     let mut explicit = NoHint;
@@ -1414,14 +1416,18 @@ fn collection_value_type_of(
 }
 
 /// Solve two types of `value` found in `expr`.
-fn solve_value(a: TypeHint, b: TypeHint, expr: &impl fmt::Display) -> anyhow::Result<TypeHint> {
+fn solve_value(a: TypeHint, b: TypeHint, expr: &impl fmt::Display) -> Result<TypeHint, Error> {
     let (a, b) = match (a.solve(b), a.option(), b.option()) {
         (Err(e), ..) => e.types(),
         (Ok(TypeHint::NoHint), Some(a), Some(b)) => (a, b),
         (Ok(hint), ..) => return Ok(hint),
     };
 
-    bail!("conflicting types for value: {} and {} in: {}", a, b, expr)
+    Err(Error::from(Message::ConflictingValueTypes(Box::new((
+        a,
+        b,
+        expr.to_string().into(),
+    )))))
 }
 
 #[cfg(test)]

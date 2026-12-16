@@ -1,7 +1,10 @@
 use crate::{
-    filter_expr::special::find_first_nonzero, process::MemoryReader, Address, Size, Value,
+    error::{Error, Message},
+    filter_expr::special::find_first_nonzero,
+    process::MemoryReader,
+    Address, Size, Value,
 };
-use anyhow::bail;
+use because::Context as _;
 use std::{convert::TryFrom as _, fmt, str};
 
 const READ_BUFFER_SIZE: usize = 0x100;
@@ -70,7 +73,7 @@ impl Encoding {
     }
 
     /// Encode the specified string into the specified buffer.
-    pub fn encode(self, buf: &mut [u8], s: &str) -> anyhow::Result<()> {
+    pub fn encode(self, buf: &mut [u8], s: &str) -> Result<(), Error> {
         use encoding_rs::EncoderResult;
 
         let mut encoder = self.0.new_encoder();
@@ -78,8 +81,8 @@ impl Encoding {
 
         match result {
             EncoderResult::InputEmpty => (),
-            EncoderResult::OutputFull => bail!("output buffer too small"),
-            EncoderResult::Unmappable(c) => bail!("encountered unmappable character: {}", c),
+            EncoderResult::OutputFull => return Err(Error::from(Message::EncodeOutputFull)),
+            EncoderResult::Unmappable(c) => return Err(Error::from(Message::EncodeUnmappable(c))),
         }
 
         Ok(())
@@ -131,7 +134,7 @@ impl Encoding {
         self,
         reader: &impl MemoryReader,
         mut address: Address,
-    ) -> anyhow::Result<(Value, Option<usize>)> {
+    ) -> Result<(Value, Option<usize>), Error> {
         use encoding_rs::DecoderResult;
 
         // NB: memory is read as the encoding asked for, even if its first bytes
@@ -141,7 +144,7 @@ impl Encoding {
         // NB: start out as empty to quickly skip over malformed sequences.
         let mut output = String::new();
         let mut input = vec![0u8; READ_BUFFER_SIZE];
-        let read_buffer_size = Size::try_from(READ_BUFFER_SIZE)?;
+        let read_buffer_size = Size::try_from(READ_BUFFER_SIZE).context(Message::ReadBufferSize)?;
 
         let mut offset = 0;
 
@@ -155,11 +158,10 @@ impl Encoding {
             };
 
             if !last && !address.checked_add_assign_size(read_buffer_size) {
-                bail!(
-                    "adding address `{}` + read buffer size `{}` overflowed",
+                return Err(Error::from(Message::AddressOverflow(
                     address,
-                    read_buffer_size
-                );
+                    read_buffer_size,
+                )));
             }
 
             if !input.is_empty() {

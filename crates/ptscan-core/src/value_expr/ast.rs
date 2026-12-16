@@ -34,7 +34,7 @@ pub enum ValueExpr {
 
 impl ValueExpr {
     /// Evaluate the expression.
-    pub fn eval(self) -> anyhow::Result<super::ValueExpr> {
+    pub fn eval(self) -> Result<super::ValueExpr, crate::Error> {
         use super::ValueExpr::*;
 
         Ok(match self {

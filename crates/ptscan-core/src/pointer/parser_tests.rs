@@ -23,7 +23,11 @@ fn rejects(input: &str) {
 fn error(input: &str) -> String {
     match PortablePointer::parse(input) {
         Ok(pointer) => panic!("expected {:?} to be rejected, got {:?}", input, pointer),
-        Err(e) => e.to_string(),
+        // NB: the parser's error is the cause, under "parsing pointer".
+        Err(e) => match std::error::Error::source(&e) {
+            Some(cause) => cause.to_string(),
+            None => panic!("expected {:?} to fail with a cause, got {}", input, e),
+        },
     }
 }
 

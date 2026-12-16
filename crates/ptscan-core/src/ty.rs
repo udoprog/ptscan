@@ -4,7 +4,6 @@ use crate::{
     process::MemoryReader,
     Address, Encoding, PointerInfo, PointerWidth, Value,
 };
-use anyhow::bail;
 use because::Context as _;
 use byteorder::ByteOrder as _;
 use serde::{Deserialize, Serialize};
@@ -392,7 +391,7 @@ impl Type {
     }
 
     /// Decode the given buffer into a value.
-    pub fn decode<R>(self, reader: &R, address: Address) -> anyhow::Result<(Value, Option<usize>)>
+    pub fn decode<R>(self, reader: &R, address: Address) -> Result<(Value, Option<usize>), Error>
     where
         R: MemoryReader,
     {
@@ -403,8 +402,7 @@ impl Type {
                     return Err(Error::from(Message::BufferOverflow(
                         std::mem::size_of::<$ty>(),
                         $buf.len(),
-                    ))
-                    .into());
+                    )));
                 }
 
                 <R as MemoryReader>::ByteOrder::$reader($buf) as $ty
@@ -414,7 +412,7 @@ impl Type {
         macro_rules! decode_byte {
             ($buf:expr, $ty:ty) => {{
                 if $buf.is_empty() {
-                    return Err(Error::from(Message::BufferOverflow(1, $buf.len())).into());
+                    return Err(Error::from(Message::BufferOverflow(1, $buf.len())));
                 }
 
                 $buf[0] as $ty
@@ -448,15 +446,15 @@ impl Type {
                 Self::F32 => Value::F32(decode_buf!(buf, f32, read_f32)),
                 Self::F64 => Value::F64(decode_buf!(buf, f64, read_f64)),
                 Self::Bytes(..) => Value::Bytes(buf.to_vec()),
-                other => bail!("tried to decode unsized {} as sized", other),
+                other => return Err(Error::from(Message::DecodeUnsized(other))),
             };
 
             return Ok((value, Some(size)));
         }
 
         match self {
-            Self::String(encoding) => Ok(encoding.stream_decode(reader, address)?),
-            other => bail!("tried to decode sized {} as unsized", other),
+            Self::String(encoding) => encoding.stream_decode(reader, address),
+            other => Err(Error::from(Message::DecodeSized(other))),
         }
     }
 

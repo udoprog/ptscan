@@ -113,14 +113,14 @@ impl fmt::Display for PointerWidth {
 pub trait MemoryReader {
     type ByteOrder: byteorder::ByteOrder;
 
-    fn read_memory(&self, address: Address, buf: &mut [u8]) -> anyhow::Result<usize>;
+    fn read_memory(&self, address: Address, buf: &mut [u8]) -> Result<usize, Error>;
 }
 
 impl MemoryReader for Process {
     type ByteOrder = byteorder::NativeEndian;
 
-    fn read_memory(&self, address: Address, buf: &mut [u8]) -> anyhow::Result<usize> {
-        Ok(self.read_process_memory(address, buf)?)
+    fn read_memory(&self, address: Address, buf: &mut [u8]) -> Result<usize, Error> {
+        self.read_process_memory(address, buf)
     }
 }
 

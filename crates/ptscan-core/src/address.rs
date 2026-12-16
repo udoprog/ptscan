@@ -146,13 +146,13 @@ impl Address {
 }
 
 impl FollowablePointer for Address {
-    fn follow_default(&self, _: &ProcessHandle) -> anyhow::Result<Option<Address>> {
+    fn follow_default(&self, _: &ProcessHandle) -> Result<Option<Address>, Error> {
         Ok(Some(*self))
     }
 
-    fn follow<F>(&self, _: &ProcessHandle, _: F) -> anyhow::Result<Option<Address>>
+    fn follow<F>(&self, _: &ProcessHandle, _: F) -> Result<Option<Address>, Error>
     where
-        F: Fn(Address, &mut [u8]) -> anyhow::Result<usize>,
+        F: Fn(Address, &mut [u8]) -> Result<usize, Error>,
     {
         Ok(Some(*self))
     }

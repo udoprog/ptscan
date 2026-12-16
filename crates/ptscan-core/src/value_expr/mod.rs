@@ -1,10 +1,11 @@
+use crate::error::Message;
 use crate::{
     filter_expr::parser,
     utils::{EscapeString, Hex},
     value::Value,
-    Address, Pointer, PointerInfo, Proxy, Type, TypeHint, TypeSolveError, ValueRef,
+    Address, Error, Pointer, PointerInfo, Proxy, Type, TypeHint, TypeSolveError, ValueRef,
 };
-use anyhow::{anyhow, bail};
+use because::Context as _;
 use bigdecimal::BigDecimal;
 use num_bigint::BigInt;
 use serde::{Deserialize, Serialize};
@@ -43,7 +44,7 @@ impl TypedValueExpr<'_> {
         initial: ValueRef<'_>,
         last: ValueRef<'_>,
         proxy: &mut impl Proxy,
-    ) -> anyhow::Result<Value> {
+    ) -> Result<Value, Error> {
         Ok(match *self {
             Self::Value(expr_type) => proxy.eval(expr_type)?.0,
             Self::Initial(expr_type) => expr_type.convert(proxy.handle(), initial.to_owned()),
@@ -104,7 +105,7 @@ impl TypedValueExpr<'_> {
         initial: ValueRef<'_>,
         last: ValueRef<'_>,
         proxy: &mut impl Proxy,
-    ) -> anyhow::Result<Option<Address>> {
+    ) -> Result<Option<Address>, Error> {
         let mut stack = Vec::new();
         self.stacked_address_of(&mut stack, initial, last, proxy)?;
         Ok(stack.last().copied().and_then(|a| a))
@@ -117,7 +118,7 @@ impl TypedValueExpr<'_> {
         initial: ValueRef<'_>,
         last: ValueRef<'_>,
         proxy: &mut impl Proxy,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), Error> {
         match self {
             Self::Value(..) => {
                 stack.push(proxy.address()?);
@@ -130,7 +131,10 @@ impl TypedValueExpr<'_> {
                 value.stacked_address_of(stack, initial, last, proxy)?;
                 stack.pop();
             }
-            other => bail!("cannot get address of: {:?}", other),
+            other => {
+                let other = format!("{other:?}").into();
+                return Err(Error::from(Message::AddressOf(other)));
+            }
         }
 
         Ok(())
@@ -204,8 +208,8 @@ impl ValueExpr {
     }
 
     /// Parse a value expression to use.
-    pub fn parse(input: &str) -> anyhow::Result<ValueExpr> {
-        let expr = parser::parse_value(input)?;
+    pub fn parse(input: &str) -> Result<ValueExpr, Error> {
+        let expr = parser::parse_value(input).context(Message::ParseValueExpr)?;
         expr.eval()
     }
 
@@ -217,7 +221,7 @@ impl ValueExpr {
         last_type: TypeHint,
         value_type: TypeHint,
         default_hint: TypeHint,
-    ) -> anyhow::Result<TypeHint> {
+    ) -> Result<TypeHint, Error> {
         use self::TypeHint::*;
 
         Ok(match *self {
@@ -264,7 +268,7 @@ impl ValueExpr {
         &self,
         pointer: &impl PointerInfo,
         context: TypeHint,
-    ) -> anyhow::Result<TypeHint> {
+    ) -> Result<TypeHint, Error> {
         use self::TypeHint::*;
 
         let own = self.type_of(pointer, NoHint, NoHint, NoHint, NoHint)?;
@@ -277,7 +281,7 @@ impl ValueExpr {
         &self,
         pointer: &impl PointerInfo,
         expr_type: TypeHint,
-    ) -> anyhow::Result<TypeHint> {
+    ) -> Result<TypeHint, Error> {
         use self::TypeHint::*;
 
         Ok(match *self {
@@ -315,7 +319,7 @@ impl ValueExpr {
         last_type: Type,
         value_type: Type,
         expr_type: Type,
-    ) -> anyhow::Result<TypedValueExpr<'a>> {
+    ) -> Result<TypedValueExpr<'a>, Error> {
         use self::TypeHint::*;
 
         Ok(match *self {
@@ -358,7 +362,7 @@ impl ValueExpr {
                         Explicit(value_type),
                         Explicit(cast_type),
                     )?
-                    .ok_or_else(|| anyhow!("cannot determine type of expression: {}", expr))?;
+                    .ok_or_else(|| Error::from(Message::CastTypeInference(expr.clone())))?;
 
                 let expr =
                     expr.type_check(pointer, initial_type, last_type, value_type, inner_type)?;
@@ -384,10 +388,14 @@ pub(crate) fn solve(
     op: impl fmt::Display,
     lhs: TypeHint,
     rhs: TypeHint,
-) -> anyhow::Result<TypeHint> {
+) -> Result<TypeHint, Error> {
     lhs.solve(rhs).map_err(|e: TypeSolveError| {
         let (lhs, rhs) = e.types();
-        anyhow!("incompatible types in expression: {} {} {}", lhs, op, rhs)
+        Error::from(Message::IncompatibleTypes(Box::new((
+            lhs,
+            op.to_string().into(),
+            rhs,
+        ))))
     })
 }
 

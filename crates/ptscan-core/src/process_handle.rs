@@ -1905,10 +1905,10 @@ impl DynamicConverter<Type> for ProcessHandle {
 
 pub trait Proxy {
     /// Get the address of the proxy.
-    fn address(&mut self) -> anyhow::Result<Option<Address>>;
+    fn address(&mut self) -> Result<Option<Address>, Error>;
 
     /// Evaluate the value of the proxy with the given type.
-    fn eval(&mut self, ty: Type) -> anyhow::Result<(Value, Option<usize>)>;
+    fn eval(&mut self, ty: Type) -> Result<(Value, Option<usize>), Error>;
 
     /// Access the underlying process handle for the proxy.
     fn handle(&self) -> &ProcessHandle;
@@ -1931,7 +1931,7 @@ impl<P> Proxy for AddressProxy<'_, P>
 where
     P: FollowablePointer,
 {
-    fn address(&mut self) -> anyhow::Result<Option<Address>> {
+    fn address(&mut self) -> Result<Option<Address>, Error> {
         Ok(match self.followed {
             Cached::Some(address) => address,
             Cached::None => {
@@ -1942,7 +1942,7 @@ where
         })
     }
 
-    fn eval(&mut self, ty: Type) -> anyhow::Result<(Value, Option<usize>)> {
+    fn eval(&mut self, ty: Type) -> Result<(Value, Option<usize>), Error> {
         if let Some((cached, result)) = &self.cache {
             if *cached == ty {
                 return Ok(result.clone());
@@ -2034,7 +2034,7 @@ impl<'a> BufferProxy<'a> {
         impl MemoryReader for BufferReader<'_> {
             type ByteOrder = <Process as MemoryReader>::ByteOrder;
 
-            fn read_memory(&self, address: Address, buf: &mut [u8]) -> anyhow::Result<usize> {
+            fn read_memory(&self, address: Address, buf: &mut [u8]) -> Result<usize, Error> {
                 let source = usize::try_from(address.offset_of(self.address))
                     .ok()
                     .and_then(|s| self.buffer.get(s..));
@@ -2063,11 +2063,11 @@ impl<'a> BufferProxy<'a> {
 }
 
 impl Proxy for BufferProxy<'_> {
-    fn address(&mut self) -> anyhow::Result<Option<Address>> {
+    fn address(&mut self) -> Result<Option<Address>, Error> {
         Ok(Some(self.address))
     }
 
-    fn eval(&mut self, ty: Type) -> anyhow::Result<(Value, Option<usize>)> {
+    fn eval(&mut self, ty: Type) -> Result<(Value, Option<usize>), Error> {
         if let Some((cached, result)) = &self.cache {
             if *cached == ty {
                 return Ok(result.clone());

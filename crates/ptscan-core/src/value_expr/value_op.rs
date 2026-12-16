@@ -1,4 +1,4 @@
-use crate::Value;
+use crate::{Error, Value};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -16,7 +16,7 @@ pub enum ValueOp {
 
 impl ValueOp {
     /// Apply the operation to the two arguments.
-    pub fn apply(self, lhs: Value, rhs: Value) -> anyhow::Result<Option<Value>> {
+    pub fn apply(self, lhs: Value, rhs: Value) -> Result<Option<Value>, Error> {
         match self {
             Self::Add => lhs.checked_add(rhs),
             Self::Sub => lhs.checked_sub(rhs),

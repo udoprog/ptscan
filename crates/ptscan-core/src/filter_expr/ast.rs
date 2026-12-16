@@ -1,5 +1,10 @@
-use crate::{filter_expr::FilterOp, value_expr::ast::ValueExpr, ProcessInfo, Type};
-use anyhow::bail;
+use crate::{
+    error::{Error, Message},
+    filter_expr::FilterOp,
+    value_expr::ast::ValueExpr,
+    ProcessInfo, Type,
+};
+use because::Context as _;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FilterExpr {
@@ -21,7 +26,7 @@ pub enum FilterExpr {
 
 impl FilterExpr {
     /// Convert expression into a filter.
-    pub fn into_filter(self, process: &impl ProcessInfo) -> anyhow::Result<super::FilterExpr> {
+    pub fn into_filter(self, process: &impl ProcessInfo) -> Result<super::FilterExpr, Error> {
         Ok(match self {
             Self::Not(expr) => {
                 let filter = expr.into_filter(process)?;
@@ -53,22 +58,25 @@ impl FilterExpr {
                 let filters = expressions
                     .into_iter()
                     .map(|e| e.into_filter(process))
-                    .collect::<anyhow::Result<Vec<super::FilterExpr>>>()?;
+                    .collect::<Result<Vec<super::FilterExpr>, Error>>()?;
                 super::FilterExpr::All(super::All::new(filters))
             }
             Self::Or(expressions) => {
                 let filters = expressions
                     .into_iter()
                     .map(|e| e.into_filter(process))
-                    .collect::<anyhow::Result<Vec<super::FilterExpr>>>()?;
+                    .collect::<Result<Vec<super::FilterExpr>, Error>>()?;
                 super::FilterExpr::Any(super::Any::new(filters))
             }
             Self::Regex(expr, pattern) => {
                 let expr = expr.eval()?;
 
                 let regex = match pattern {
-                    ValueExpr::String(s) => regex::bytes::Regex::new(&s)?,
-                    other => bail!("cannot use expression {} as a regular expression", other),
+                    ValueExpr::String(s) => regex::bytes::Regex::new(&s).context(Message::Regex)?,
+                    other => {
+                        let other = other.to_string().into();
+                        return Err(Error::from(Message::RegexExpression(other)));
+                    }
                 };
 
                 super::FilterExpr::Regex(super::Regex::new(expr, regex))

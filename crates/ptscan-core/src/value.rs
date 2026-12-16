@@ -3,7 +3,7 @@ use crate::{
     utils::{EscapeString, Hex},
     Address, Encoding, PointerInfo, PointerWidth, Type,
 };
-use anyhow::bail;
+use because::Context as _;
 use num_bigint::Sign;
 use serde::{Deserialize, Serialize};
 use std::{cmp, fmt, iter, mem, str};
@@ -31,7 +31,7 @@ macro_rules! numeric_op {
             (Self::F32(lhs), Self::F32(rhs)) => Some(Self::F32(lhs $op rhs)),
             (Self::F64(lhs), Self::F64(rhs)) => Some(Self::F64(lhs $op rhs)),
             (Self::None, _) | (_, Self::None) => None,
-            (lhs, rhs) => bail!("bad operation: {} {} {}", lhs, stringify!($op), rhs),
+            (lhs, rhs) => return Err(Error::from(Message::BadOperation(Box::new((lhs, stringify!($op), rhs))))),
         }
     };
 }
@@ -394,29 +394,29 @@ impl Value {
         Ok(out)
     }
 
-    pub fn checked_add(self, rhs: Value) -> anyhow::Result<Option<Value>> {
+    pub fn checked_add(self, rhs: Value) -> Result<Option<Value>, Error> {
         let lhs = self;
         Ok(numeric_op!(lhs + rhs, checked_add))
     }
 
-    pub fn checked_sub(self, rhs: Value) -> anyhow::Result<Option<Value>> {
+    pub fn checked_sub(self, rhs: Value) -> Result<Option<Value>, Error> {
         let lhs = self;
         Ok(numeric_op!(lhs - rhs, checked_sub))
     }
 
-    pub fn checked_mul(self, rhs: Value) -> anyhow::Result<Option<Value>> {
+    pub fn checked_mul(self, rhs: Value) -> Result<Option<Value>, Error> {
         let lhs = self;
         Ok(numeric_op!(lhs * rhs, checked_mul))
     }
 
-    pub fn checked_div(self, rhs: Value) -> anyhow::Result<Option<Value>> {
+    pub fn checked_div(self, rhs: Value) -> Result<Option<Value>, Error> {
         let lhs = self;
         Ok(numeric_op!(lhs / rhs, checked_div))
     }
 }
 
 impl str::FromStr for Value {
-    type Err = anyhow::Error;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let (hex, s) = match s.strip_prefix("0x") {
@@ -432,12 +432,16 @@ impl str::FromStr for Value {
             Some(suffix) => {
                 // NB: need to extract full suffix from original input.
                 let e = s.len() - suffix.len() - 1;
-                (base, str::parse::<Type>(&s[e..])?)
+                (
+                    base,
+                    str::parse::<Type>(&s[e..]).context(Message::ParseValue)?,
+                )
             }
             None => (s, Type::I32),
         };
 
-        Ok(if hex { ty.parse_hex(s)? } else { ty.parse(s)? })
+        let value = if hex { ty.parse_hex(s) } else { ty.parse(s) };
+        value.context(Message::ParseValue)
     }
 }
 

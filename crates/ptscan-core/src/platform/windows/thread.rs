@@ -6,7 +6,6 @@ use crate::{
     process, Address, AddressRange, ThreadId,
 };
 
-use anyhow::bail;
 use windows_sys::{
     core::BOOL,
     Win32::{
@@ -64,7 +63,7 @@ impl Thread {
     }
 
     /// Access the thread stack from a 64-bit process.
-    pub fn thread_stack(&self, process: &process::Process) -> anyhow::Result<AddressRange> {
+    pub fn thread_stack(&self, process: &process::Process) -> Result<AddressRange, Error> {
         let tib = self.thread_teb::<NT_TIB64>(process)?;
 
         let stack_base = Address::from(tib.StackBase);
@@ -72,11 +71,7 @@ impl Thread {
 
         let size = match stack_base.size_from(stack_limit) {
             Some(size) => size,
-            None => bail!(
-                "stack base `{}` is smaller than stack limit `{}`",
-                stack_base,
-                stack_limit
-            ),
+            None => return Err(Error::from(Message::StackBounds(stack_base, stack_limit))),
         };
 
         Ok(AddressRange {
@@ -145,7 +140,7 @@ pub struct ThreadContext<'a> {
 
 impl ThreadContext<'_> {
     /// Find where the thread stack is located.
-    pub fn thread_stack(&self, process: &process::Process) -> anyhow::Result<AddressRange> {
+    pub fn thread_stack(&self, process: &process::Process) -> Result<AddressRange, Error> {
         let entry = self
             .thread
             .thread_selector_entry(self.context.SegFs as u32)?;
@@ -163,11 +158,7 @@ impl ThreadContext<'_> {
 
         let size = match stack_base.size_from(stack_limit) {
             Some(size) => size,
-            None => bail!(
-                "stack base `{}` is smaller than stack limit `{}`",
-                stack_base,
-                stack_limit
-            ),
+            None => return Err(Error::from(Message::StackBounds(stack_base, stack_limit))),
         };
 
         Ok(AddressRange {

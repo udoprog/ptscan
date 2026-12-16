@@ -1,5 +1,5 @@
 use crate::{
-    error::{Error, Message, ProcessError},
+    error::{Error, Message},
     process::MemoryInformation,
     scanner,
     utils::EscapeString,
@@ -1025,7 +1025,6 @@ impl IsPointer {
             .virtual_memory_regions()
             .only_relevant()
             .collect::<Result<Vec<_>, _>>()
-            .map_err(ProcessError::from)
             .context(Message::MemoryRegions)?;
 
         memory_regions.sort_by_key(|m| m.range.base);
@@ -1471,7 +1470,7 @@ mod tests {
             &self.pointer_width
         }
 
-        fn virtual_query(&self, _: Address) -> anyhow::Result<Option<MemoryInformation>> {
+        fn virtual_query(&self, _: Address) -> Result<Option<MemoryInformation>, crate::Error> {
             Ok(None)
         }
     }

@@ -1,4 +1,4 @@
-use crate::{ScanProgress, Size, Token};
+use crate::{error::Error, ScanProgress, Size, Token};
 
 pub(crate) struct ProgressReporter<'token, 'err, P> {
     progress: P,
@@ -11,7 +11,7 @@ pub(crate) struct ProgressReporter<'token, 'err, P> {
     /// Whether to report progress or not.
     token: &'token Token,
     /// Last error captured from the progress.
-    last_err: &'err mut Option<anyhow::Error>,
+    last_err: &'err mut Option<Error>,
 }
 
 impl<'token, 'err, P> ProgressReporter<'token, 'err, P> {
@@ -20,7 +20,7 @@ impl<'token, 'err, P> ProgressReporter<'token, 'err, P> {
         progress: P,
         total: usize,
         token: &'token Token,
-        last_err: &'err mut Option<anyhow::Error>,
+        last_err: &'err mut Option<Error>,
     ) -> ProgressReporter<'token, 'err, P> {
         Self {
             progress,
@@ -33,7 +33,7 @@ impl<'token, 'err, P> ProgressReporter<'token, 'err, P> {
     }
 
     /// Evaluate the given result.
-    pub(crate) fn eval<T>(&mut self, result: anyhow::Result<T>) -> Option<T> {
+    pub(crate) fn eval<T>(&mut self, result: Result<T, Error>) -> Option<T> {
         match result {
             Ok(value) => Some(value),
             Err(e) => {

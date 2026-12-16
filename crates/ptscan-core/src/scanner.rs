@@ -1,9 +1,9 @@
 use crate::{
+    error::{Error, Message},
     filter_expr::special::{find_first_nonzero, is_all_zeros},
     Address, Addresses, Alignment, BufferProxy, ProcessHandle, Proxy as _, Special, Test, Token,
     Type, TypedFilterExpr, Value, ValueRef, Values,
 };
-use anyhow::bail;
 use std::{convert::TryInto as _, marker, ops::Bound};
 
 /// Where to resume scanning after a skip found a first interesting byte
@@ -129,7 +129,7 @@ pub struct ScanSink<'a> {
 }
 
 pub trait Scanner: Send + Sync {
-    fn scan(&self, chunk: Chunk<'_>, out: &mut ScanSink<'_>, cancel: &Token) -> anyhow::Result<()>;
+    fn scan(&self, chunk: Chunk<'_>, out: &mut ScanSink<'_>, cancel: &Token) -> Result<(), Error>;
 }
 
 /// A default scanner with a filter.
@@ -160,7 +160,7 @@ impl<'a> DefaultScanner<'a> {
 }
 
 impl<'a> Scanner for DefaultScanner<'a> {
-    fn scan(&self, chunk: Chunk<'_>, out: &mut ScanSink<'_>, cancel: &Token) -> anyhow::Result<()> {
+    fn scan(&self, chunk: Chunk<'_>, out: &mut ScanSink<'_>, cancel: &Token) -> Result<(), Error> {
         let Chunk { base, data, handle } = chunk;
         let ScanSink {
             addresses,
@@ -191,7 +191,7 @@ impl<'a> Scanner for DefaultScanner<'a> {
 
             let address = match base.checked_add(offset.try_into()?) {
                 Some(address) => address,
-                None => bail!("base `{}` + offset `{}` out of range", base, offset),
+                None => return Err(Error::from(Message::BaseOffsetOverflow(base, offset))),
             };
 
             let Some(rest) = data.get(offset..) else {
@@ -205,11 +205,10 @@ impl<'a> Scanner for DefaultScanner<'a> {
             // sanity check
             if let Some(last_address) = last_address {
                 if last_address >= address {
-                    bail!(
-                        "BUG: address did not increase during scan: {} -> {}",
+                    return Err(Error::from(Message::AddressNotIncreasing(
                         last_address,
-                        address
-                    )
+                        address,
+                    )));
                 }
             }
 
@@ -227,7 +226,7 @@ impl<'a> Scanner for DefaultScanner<'a> {
 
                 if let Some(advance) = advance {
                     if advance == 0 {
-                        bail!("BUG: attempt to advance by 0 bytes");
+                        return Err(Error::from(Message::AdvanceByZero));
                     }
 
                     // NB: step over the value, then back onto the alignment,
@@ -289,7 +288,7 @@ where
     B: Send + Sync + byteorder::ByteOrder,
     T: Send + Sync + ScannerTrait,
 {
-    fn scan(&self, chunk: Chunk<'_>, out: &mut ScanSink<'_>, cancel: &Token) -> anyhow::Result<()> {
+    fn scan(&self, chunk: Chunk<'_>, out: &mut ScanSink<'_>, cancel: &Token) -> Result<(), Error> {
         let Chunk { base, data, handle } = chunk;
         let ScanSink {
             addresses,
@@ -403,7 +402,7 @@ where
     /// Test if `head`, the last bytes of `chunk`, starts a match whose rest
     /// follows the chunk in the process.
     #[cold]
-    fn test_straddling(&self, chunk: &Chunk<'_>, head: &[u8]) -> anyhow::Result<bool> {
+    fn test_straddling(&self, chunk: &Chunk<'_>, head: &[u8]) -> Result<bool, Error> {
         let Some(expected) = self.buffer.strip_prefix(head) else {
             return Ok(false);
         };
@@ -426,7 +425,7 @@ impl<B> Scanner for BufferScanner<B>
 where
     B: Send + Sync + byteorder::ByteOrder,
 {
-    fn scan(&self, chunk: Chunk<'_>, out: &mut ScanSink<'_>, cancel: &Token) -> anyhow::Result<()> {
+    fn scan(&self, chunk: Chunk<'_>, out: &mut ScanSink<'_>, cancel: &Token) -> Result<(), Error> {
         let Chunk { base, data, .. } = chunk;
         let ScanSink {
             addresses,
@@ -725,10 +724,10 @@ where
 
     /// Record a hit at `offset`.
     #[inline(always)]
-    fn push(base: Address, offset: usize, value: T, out: &mut ScanSink<'_>) -> anyhow::Result<()> {
+    fn push(base: Address, offset: usize, value: T, out: &mut ScanSink<'_>) -> Result<(), Error> {
         let address = match base.checked_add(offset.try_into()?) {
             Some(address) => address,
-            None => bail!("base `{}` + offset `{}` out of range", base, offset),
+            None => return Err(Error::from(Message::BaseOffsetOverflow(base, offset))),
         };
 
         out.addresses.push(address);
@@ -748,7 +747,7 @@ where
         data: &[u8],
         out: &mut ScanSink<'_>,
         cancel: &Token,
-    ) -> anyhow::Result<Option<usize>> {
+    ) -> Result<Option<usize>, Error> {
         let mut offset = 0usize;
 
         // NB: CANCEL_CHECK_INTERVAL is a multiple of every primitive size, so
@@ -790,7 +789,7 @@ where
         chunk: &Chunk<'_>,
         out: &mut ScanSink<'_>,
         cancel: &Token,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), Error> {
         use crate::process::MemoryReader as _;
 
         let step = self.alignment.unwrap_or(1);
@@ -810,7 +809,11 @@ where
                 None => {
                     let address = match chunk.base.checked_add(offset.try_into()?) {
                         Some(address) => address,
-                        None => bail!("base `{}` + offset `{}` out of range", chunk.base, offset),
+                        None => {
+                            return Err(Error::from(Message::BaseOffsetOverflow(
+                                chunk.base, offset,
+                            )))
+                        }
                     };
 
                     let mut buf = [0u8; 16];
@@ -852,7 +855,7 @@ where
     T: Primitive,
     P: Predicate<T>,
 {
-    fn scan(&self, chunk: Chunk<'_>, out: &mut ScanSink<'_>, cancel: &Token) -> anyhow::Result<()> {
+    fn scan(&self, chunk: Chunk<'_>, out: &mut ScanSink<'_>, cancel: &Token) -> Result<(), Error> {
         let offset = if self.alignment.unwrap_or(1) == T::SIZE {
             match self.scan_packed(chunk.base, chunk.data, out, cancel)? {
                 Some(offset) => offset,

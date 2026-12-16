@@ -3,6 +3,7 @@ mod words;
 use std::fmt;
 
 use crate::{
+    error::Error,
     process::{MemoryInformation, MemoryProtect},
     AddressRange, Size,
 };
@@ -22,7 +23,7 @@ macro_rules! try_iter {
 pub trait IteratorExtension {
     fn chunked(self, chunk_size: Size) -> Chunked<Self>
     where
-        Self: Sized + Iterator<Item = anyhow::Result<MemoryInformation>>,
+        Self: Sized + Iterator<Item = Result<MemoryInformation, Error>>,
     {
         Chunked {
             iter: self,
@@ -34,7 +35,7 @@ pub trait IteratorExtension {
 
     fn only_relevant(self) -> OnlyRelevant<Self>
     where
-        Self: Sized + Iterator<Item = anyhow::Result<MemoryInformation>>,
+        Self: Sized + Iterator<Item = Result<MemoryInformation, Error>>,
     {
         OnlyRelevant { iter: self }
     }
@@ -52,9 +53,9 @@ where
 
 impl<I> Iterator for OnlyRelevant<I>
 where
-    I: Iterator<Item = anyhow::Result<MemoryInformation>>,
+    I: Iterator<Item = Result<MemoryInformation, Error>>,
 {
-    type Item = anyhow::Result<MemoryInformation>;
+    type Item = Result<MemoryInformation, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
         use crate::process::MemoryType;
@@ -97,9 +98,9 @@ where
 
 impl<I> Iterator for Chunked<I>
 where
-    I: Iterator<Item = anyhow::Result<MemoryInformation>>,
+    I: Iterator<Item = Result<MemoryInformation, Error>>,
 {
-    type Item = anyhow::Result<(MemoryInformation, AddressRange)>;
+    type Item = Result<(MemoryInformation, AddressRange), Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {

@@ -115,11 +115,11 @@ impl Generations {
 struct Progress(watch::Sender<api::ScanProgress>);
 
 impl ptscan_core::ScanProgress for Progress {
-    fn report_bytes(&mut self, _: Size) -> Result<()> {
+    fn report_bytes(&mut self, _: Size) -> Result<(), ptscan_core::Error> {
         Ok(())
     }
 
-    fn report(&mut self, percentage: usize, results: u64) -> Result<()> {
+    fn report(&mut self, percentage: usize, results: u64) -> Result<(), ptscan_core::Error> {
         self.0.send_replace(api::ScanProgress {
             percentage: percentage as u32,
             results,
@@ -131,11 +131,11 @@ impl ptscan_core::ScanProgress for Progress {
 struct NoProgress;
 
 impl ptscan_core::ScanProgress for NoProgress {
-    fn report_bytes(&mut self, _: Size) -> Result<()> {
+    fn report_bytes(&mut self, _: Size) -> Result<(), ptscan_core::Error> {
         Ok(())
     }
 
-    fn report(&mut self, _: usize, _: u64) -> Result<()> {
+    fn report(&mut self, _: usize, _: u64) -> Result<(), ptscan_core::Error> {
         Ok(())
     }
 }
@@ -302,11 +302,11 @@ impl Shared {
             let handle = read(handle);
 
             return suspended(&handle.process, suspend, || {
-                handle.rescan_values(
+                Ok(handle.rescan_values(
                     ScanContext::new(&self.pool, Some(token), progress),
                     &mut generation.results,
                     &filter,
-                )
+                )?)
             });
         }
 
@@ -328,12 +328,12 @@ impl Shared {
         let mut results = ScanResults::empty(value_type)?;
 
         let result = suspended(&handle.process, suspend, || {
-            handle.initial_scan_results(
+            Ok(handle.initial_scan_results(
                 ScanContext::new(&self.pool, Some(token), progress),
                 &filter,
                 &mut results,
                 config,
-            )
+            )?)
         });
 
         *generation = Some(Generation { results, value });
@@ -579,12 +579,13 @@ impl Shared {
 }
 
 /// Why the value expression could not be evaluated for the results.
-fn value_error_message(expr: &ValueExpr, error: &anyhow::Error) -> String {
-    match error.downcast_ref::<ptscan_core::Error>() {
-        Some(e) if e.is_type_inference() => format!(
+fn value_error_message(expr: &ValueExpr, error: &ptscan_core::Error) -> String {
+    if error.is_type_inference() {
+        format!(
             "Value `{expr}` failed: its type is unknown, name one with `as`, such as `*value as u32`"
-        ),
-        _ => format!("Value `{expr}` failed: {error:#}"),
+        )
+    } else {
+        format!("Value `{expr}` failed: {error:#}")
     }
 }
 
@@ -595,12 +596,7 @@ pub(crate) fn refresh_modules(handle: &RwLock<ProcessHandle>) -> Result<()> {
         // Threads only name stack-relative results, so a platform without
         // thread listing scans without them.
         let threads = match handle.get_threads_with_modules(&modules) {
-            Err(e)
-                if e.downcast_ref::<ptscan_core::Error>()
-                    .is_some_and(ptscan_core::Error::is_unsupported) =>
-            {
-                Vec::new()
-            }
+            Err(e) if e.is_unsupported() => Vec::new(),
             result => result?,
         };
         (modules, threads)

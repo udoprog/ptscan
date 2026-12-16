@@ -14,7 +14,7 @@ use crate::{
     ProcessId, ProcessInfo, ScanValues, ScanValuesError, Scanner, Size, Test, ThreadId, Token,
     Type, TypeHint, TypedFilterExpr, Value, ValueExpr, ValueRef, Values,
 };
-use anyhow::{anyhow, bail, Context as _};
+use because::Context as _;
 use crossbeam_queue::SegQueue;
 use dynamicvec::DynamicConverter;
 use hashbrown::{HashMap, HashSet};
@@ -249,7 +249,7 @@ fn run_chunks<P: ScanProgress + Send>(
     cancel: &Token,
     reporter: &mut ProgressReporter<'_, '_, P>,
     total: usize,
-    work: impl Fn(std::ops::Range<usize>) -> anyhow::Result<(u64, Vec<usize>)> + Sync,
+    work: impl Fn(std::ops::Range<usize>) -> Result<(u64, Vec<usize>), Error> + Sync,
     mut on_rejected: impl FnMut(usize) + Send,
 ) {
     let chunk = chunk_size(pool, total);
@@ -258,7 +258,7 @@ fn run_chunks<P: ScanProgress + Send>(
 
     pool.install(|| {
         rayon::scope(|s| {
-            let (tx, rx) = mpsc::channel::<anyhow::Result<(usize, u64, Vec<usize>)>>();
+            let (tx, rx) = mpsc::channel::<Result<(usize, u64, Vec<usize>), Error>>();
 
             s.spawn(move |_| {
                 (0..chunks).into_par_iter().for_each_with(tx, |tx, c| {
@@ -338,10 +338,10 @@ pub trait ValueHolder {
 
 pub trait ScanProgress {
     /// Report the total number of bytes to process.
-    fn report_bytes(&mut self, bytes: Size) -> anyhow::Result<()>;
+    fn report_bytes(&mut self, bytes: Size) -> Result<(), Error>;
 
     /// Report that the process has progresses to the given percentage.
-    fn report(&mut self, percentage: usize, results: u64) -> anyhow::Result<()>;
+    fn report(&mut self, percentage: usize, results: u64) -> Result<(), Error>;
 }
 
 #[derive(Debug, Clone, Default)]
@@ -397,13 +397,11 @@ impl ProcessHandle {
     }
 
     /// Find the first process matching the given name.
-    pub fn open_by_name(name: &str) -> anyhow::Result<Option<ProcessHandle>> {
+    pub fn open_by_name(name: &str) -> Result<Option<ProcessHandle>, Error> {
         let name = OsStr::new(name);
 
-        for pid in system::processes()? {
-            let handle = match ProcessHandle::open(pid)
-                .with_context(|| Error::from(Message::OpenProcess(pid)))?
-            {
+        for pid in system::processes().context(Message::ListProcesses)? {
+            let handle = match ProcessHandle::open(pid).context(Message::OpenProcess(pid))? {
                 Some(handle) => handle,
                 // process cannot be opened.
                 None => continue,
@@ -420,7 +418,7 @@ impl ProcessHandle {
     }
 
     /// Get the current module state for the process.
-    pub fn get_modules(&self) -> anyhow::Result<ModulesState> {
+    pub fn get_modules(&self) -> Result<ModulesState, Error> {
         let mut process_name = None;
         let mut process_file_name = None;
         let mut modules = Vec::with_capacity(self.modules.modules.len());
@@ -431,9 +429,7 @@ impl ProcessHandle {
         for (id, module) in self.process.modules()?.into_iter().enumerate() {
             let id = u16::try_from(id)?;
 
-            let name = module
-                .name(&self.process)
-                .with_context(|| "failed to get module name")?;
+            let name = module.name(&self.process).context(Message::ModuleName)?;
 
             let file_name = module.file_name().ok();
 
@@ -442,9 +438,7 @@ impl ProcessHandle {
                 process_file_name = file_name.clone();
             }
 
-            let info = module
-                .info(&self.process)
-                .with_context(|| "failed to get module info")?;
+            let info = module.info(&self.process).context(Message::ModuleInfo)?;
 
             let range = AddressRange {
                 base: info.base_of_dll,
@@ -490,7 +484,7 @@ impl ProcessHandle {
     /// This is a combination of `get_modules` and `update_modules` for,
     /// convenience, but requires extended exclusive access which might not be
     /// desirable.
-    pub fn refresh_modules(&mut self) -> anyhow::Result<()> {
+    pub fn refresh_modules(&mut self) -> Result<(), Error> {
         let update = self.get_modules()?;
         self.update_modules(update);
         Ok(())
@@ -500,7 +494,7 @@ impl ProcessHandle {
     pub fn get_threads_with_modules(
         &self,
         modules: &ModulesState,
-    ) -> anyhow::Result<Vec<ProcessThread>> {
+    ) -> Result<Vec<ProcessThread>, Error> {
         let mut threads = Vec::new();
         Self::load_threads_into(&self.process, &mut threads, modules.kernel32.as_ref())?;
         Ok(threads)
@@ -512,7 +506,7 @@ impl ProcessHandle {
     }
 
     /// Refresh the known threads in place.
-    pub fn refresh_threads(&mut self) -> anyhow::Result<()> {
+    pub fn refresh_threads(&mut self) -> Result<(), Error> {
         Self::load_threads_into(
             &self.process,
             &mut self.threads,
@@ -525,7 +519,7 @@ impl ProcessHandle {
         process: &Process,
         threads: &mut Vec<ProcessThread>,
         kernel32: Option<&AddressRange>,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), Error> {
         threads.clear();
 
         for t in system::threads(process.process_id())? {
@@ -540,18 +534,16 @@ impl ProcessHandle {
                 .query_information()
                 .get_context()
                 .build(id)
-                .with_context(|| Error::from(Message::BuildThread(id)))?;
+                .context(Message::BuildThread(id))?;
 
             // Threads whose stack the platform cannot find are left out.
             let stack = match thread.thread_stack(process) {
-                Err(e) if e.downcast_ref::<Error>().is_some_and(Error::is_unsupported) => continue,
-                result => {
-                    result.with_context(|| Error::from(Message::ThreadStack(thread.thread_id())))?
-                }
+                Err(e) if e.is_unsupported() => continue,
+                result => result.context(Message::ThreadStack(thread.thread_id()))?,
             };
 
-            let stack_exit = Self::scan_for_exit(process, stack, kernel32)
-                .with_context(|| Error::from(Message::ScanForExit))?;
+            let stack_exit =
+                Self::scan_for_exit(process, stack, kernel32).context(Message::ScanForExit)?;
 
             threads.push(ProcessThread {
                 id,
@@ -629,17 +621,13 @@ impl ProcessHandle {
         process: &Process,
         stack: AddressRange,
         kernel32: Option<&AddressRange>,
-    ) -> anyhow::Result<Option<Address>> {
+    ) -> Result<Option<Address>, Error> {
         let ptr_width = Size::try_from(process.pointer_width.size())?;
         let mut buf = vec![0u8; stack.size.as_usize()];
         process.read_process_memory(stack.base, &mut buf)?;
 
         if !stack.base.is_aligned(ptr_width) {
-            bail!(
-                "for some reason, the stack {:?} is not aligned with {}",
-                stack,
-                ptr_width
-            );
+            return Err(Error::from(Message::StackNotAligned(stack, ptr_width)));
         }
 
         let kernel32 = match kernel32 {
@@ -658,11 +646,12 @@ impl ProcessHandle {
 
                 let address = match stack.base.checked_size(stack_offset) {
                     Some(address) => address,
-                    None => bail!(
-                        "adding stack base `{}` + to stack offset `{}` overflowed",
-                        stack.base,
-                        stack_offset
-                    ),
+                    None => {
+                        return Err(Error::from(Message::StackOffsetOverflow(
+                            stack.base,
+                            stack_offset,
+                        )))
+                    }
                 };
 
                 return Ok(Some(address));
@@ -703,7 +692,7 @@ impl ProcessHandle {
         &self,
         modules_only: bool,
         parts: ModuleParts,
-    ) -> anyhow::Result<Vec<AddressRange>> {
+    ) -> Result<Vec<AddressRange>, Error> {
         let mut images = self
             .modules
             .modules
@@ -771,7 +760,7 @@ impl ProcessHandle {
         ctx: ScanContext<'_, impl ScanProgress + Send>,
         results: &mut ScanResults,
         filter: &FilterExpr,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), Error> {
         if results.len() < 100_000 {
             self.rescan_small(ctx, results, filter)
         } else {
@@ -785,7 +774,7 @@ impl ProcessHandle {
         ctx: ScanContext<'_, impl ScanProgress + Send>,
         results: &mut ScanResults,
         filter: &FilterExpr,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), Error> {
         self.rescan_windows(ctx, results, filter, DEFAULT_BUFFER_SIZE)
     }
 
@@ -806,7 +795,7 @@ impl ProcessHandle {
         results: &mut ScanResults,
         filter: &FilterExpr,
         window_size: usize,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), Error> {
         /// Bytes read past the last result of a window, so a value starting
         /// in it decodes as it would from the whole region. Strings decode at
         /// most 256 bytes.
@@ -831,16 +820,15 @@ impl ProcessHandle {
         let len = results.len();
 
         if len != results.last().len() || len != results.initial().len() {
-            bail!(
-                "argument length mismatch, addresses ({}) != values ({}) or initial ({})",
+            return Err(Error::from(Message::ArgumentLengthMismatch(
                 len,
                 results.last().len(),
                 results.initial().len(),
-            );
+            )));
         }
 
         if u32::try_from(len).is_err() {
-            bail!("cannot rescan more than {} results", u32::MAX);
+            return Err(Error::from(Message::TooManyResults));
         }
 
         let filter = filter.type_check(
@@ -1004,7 +992,7 @@ impl ProcessHandle {
                 /// The addresses of the window which were not rejected.
                 kept: BlockAddresses,
             },
-            Done(anyhow::Result<()>),
+            Done(Result<(), Error>),
         }
 
         /// Concatenates the kept addresses of each window in window order.
@@ -1074,7 +1062,7 @@ impl ProcessHandle {
         }
 
         impl Work<'_> {
-            fn run(&self, tx: &mpsc::Sender<Task>) -> anyhow::Result<()> {
+            fn run(&self, tx: &mpsc::Sender<Task>) -> Result<(), Error> {
                 const CHECK_INTERVAL: usize = 0x1000;
 
                 let addresses = self.results.addresses();
@@ -1082,7 +1070,7 @@ impl ProcessHandle {
 
                 // `split_mut` gave `last` a value per result.
                 let Some(values) = self.results.last().as_dense() else {
-                    bail!("last values are not stored per result");
+                    return Err(Error::from(Message::LastNotDense));
                 };
 
                 let mut buffer = vec![0u8; self.buffer_size];
@@ -1113,7 +1101,7 @@ impl ProcessHandle {
                             let span = usize::try_from(read_end.saturating_sub(min))?;
 
                             let Some(data) = buffer.get_mut(..span) else {
-                                bail!("window span {} exceeds the buffer", span);
+                                return Err(Error::from(Message::WindowSpan(span)));
                             };
 
                             let read = self
@@ -1145,7 +1133,7 @@ impl ProcessHandle {
                         let address = window_addresses.next();
 
                         let Ok(index) = u32::try_from(i) else {
-                            bail!("result index {} out of range", i);
+                            return Err(Error::from(Message::ResultIndex(i)));
                         };
 
                         // Safety: every index is in exactly one window and
@@ -1198,7 +1186,7 @@ impl ProcessHandle {
         ctx: ScanContext<'_, impl ScanProgress + Send>,
         results: &mut ScanResults,
         filter: &FilterExpr,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), Error> {
         let ScanContext {
             pool: thread_pool,
             cancel,
@@ -1213,12 +1201,11 @@ impl ProcessHandle {
         let (addresses, initial, values) = results.split_mut()?;
 
         if addresses.len() != values.len() || addresses.len() != initial.len() {
-            return Err(anyhow!(
-                "argument length mismatch, addresses ({}) != values ({}) or initial ({})",
+            return Err(Error::from(Message::ArgumentLengthMismatch(
                 addresses.len(),
                 values.len(),
                 initial.len(),
-            ));
+            )));
         }
 
         let len = values.len();
@@ -1290,7 +1277,7 @@ impl ProcessHandle {
         ctx: ScanContext<'_, impl ScanProgress + Send>,
         values: &mut [V],
         expr: &ValueExpr,
-    ) -> anyhow::Result<()>
+    ) -> Result<(), Error>
     where
         V: Send + ValueHolder,
     {
@@ -1338,7 +1325,7 @@ impl ProcessHandle {
 
         thread_pool.install(|| {
             rayon::scope(|s| {
-                let (tx, rx) = mpsc::channel::<anyhow::Result<usize>>();
+                let (tx, rx) = mpsc::channel::<Result<usize, Error>>();
 
                 s.spawn(move |_| {
                     values
@@ -1351,7 +1338,7 @@ impl ProcessHandle {
                             let result = (|| {
                                 for value in values.iter_mut() {
                                     let Some(expr) = exprs.get(&value.value_type()) else {
-                                        bail!("missing expression for value type");
+                                        return Err(Error::from(Message::MissingValueExpr));
                                     };
 
                                     let new_value = {
@@ -1412,7 +1399,7 @@ impl ProcessHandle {
         addresses: &mut BlockAddresses,
         values: &mut Values,
         config: InitialScanConfig,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), Error> {
         self.initial_scan_into(ctx, filter, addresses, values, true, config)
     }
 
@@ -1431,9 +1418,9 @@ impl ProcessHandle {
         filter: &FilterExpr,
         results: &mut ScanResults,
         config: InitialScanConfig,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), Error> {
         if !results.is_empty() {
-            bail!("initial scan into {} existing results", results.len());
+            return Err(Error::from(Message::InitialScanNotEmpty(results.len())));
         }
 
         let value_type = results.last().ty();
@@ -1475,7 +1462,7 @@ impl ProcessHandle {
         values: &mut Values,
         keep_values: bool,
         config: InitialScanConfig,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), Error> {
         let ScanContext {
             pool: thread_pool,
             cancel,
@@ -1489,10 +1476,7 @@ impl ProcessHandle {
         let aligned = config
             .aligned
             .unwrap_or_else(|| values.ty().is_default_aligned());
-        let alignment = values
-            .ty()
-            .alignment(self)
-            .ok_or_else(|| anyhow!("cannot scan for none"))?;
+        let alignment = values.ty().alignment(self).context(Message::ScanForNone)?;
         let step_size = if aligned { alignment } else { 1 };
         let alignment = config
             .alignment
@@ -1538,16 +1522,12 @@ impl ProcessHandle {
         for range in &ranges {
             if let Some(alignment) = alignment {
                 if usize::try_from(range.base)? % alignment != 0 {
-                    bail!(
-                        "range {:?} is not supported with alignment `{}`",
-                        range,
-                        alignment
-                    );
+                    return Err(Error::from(Message::RangeAlignment(*range, alignment)));
                 }
             }
 
             if !bytes.add_assign(range.size) {
-                bail!("bytes `{}` + range size `{}` overflowed", bytes, range.size);
+                return Err(Error::from(Message::BytesOverflow(bytes, range.size)));
             }
 
             total += range.size.as_usize();
@@ -1560,7 +1540,9 @@ impl ProcessHandle {
 
                 let address = match range.base.checked_add(offset.try_into()?) {
                     Some(address) => address,
-                    None => bail!("base `{}` + offset `{}` out of range", range.base, offset),
+                    None => {
+                        return Err(Error::from(Message::BaseOffsetOverflow(range.base, offset)))
+                    }
                 };
 
                 queue.push(Item {
@@ -1648,7 +1630,7 @@ impl ProcessHandle {
                             while let Some(Some((a, mut v))) = slots.get_mut(next).map(Option::take)
                             {
                                 if !append_failed {
-                                    let appended = builder.append(&a).map_err(anyhow::Error::from);
+                                    let appended = builder.append(&a).map_err(Error::from);
                                     append_failed = reporter.eval(appended).is_none();
                                 }
 
@@ -1665,7 +1647,7 @@ impl ProcessHandle {
                     }
                 }
 
-                Ok::<(), anyhow::Error>(())
+                Ok::<(), Error>(())
             })
         })?;
 
@@ -1718,7 +1700,7 @@ impl ProcessHandle {
         }
 
         enum Task {
-            Done(anyhow::Result<()>),
+            Done(Result<(), Error>),
             Chunk(ChunkResult),
         }
 
@@ -1735,7 +1717,7 @@ impl ProcessHandle {
         }
 
         #[inline(always)]
-        fn work(work: Work<'_>) -> anyhow::Result<()> {
+        fn work(work: Work<'_>) -> Result<(), Error> {
             let Work {
                 handle,
                 tx,
@@ -1884,7 +1866,7 @@ impl ProcessInfo for ProcessHandle {
         &self.process
     }
 
-    fn virtual_query(&self, address: Address) -> anyhow::Result<Option<MemoryInformation>> {
+    fn virtual_query(&self, address: Address) -> Result<Option<MemoryInformation>, Error> {
         self.process.virtual_query(address)
     }
 }

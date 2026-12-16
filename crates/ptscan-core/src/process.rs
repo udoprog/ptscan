@@ -134,11 +134,11 @@ pub trait ProcessInfo {
     fn pointer_info(&self) -> &Self::PointerInfo;
 
     /// Access information on virtual memory for the given address.
-    fn virtual_query(&self, address: Address) -> anyhow::Result<Option<MemoryInformation>>;
+    fn virtual_query(&self, address: Address) -> Result<Option<MemoryInformation>, Error>;
 
     /// Every virtual memory region in address order, when the platform lists
     /// them more cheaply than walking with [`virtual_query`](Self::virtual_query).
-    fn virtual_memory_snapshot(&self) -> anyhow::Result<Option<Vec<MemoryInformation>>> {
+    fn virtual_memory_snapshot(&self) -> Result<Option<Vec<MemoryInformation>>, Error> {
         Ok(None)
     }
 
@@ -217,7 +217,7 @@ impl Process {
     }
 
     /// Retrieve information about the memory page that corresponds to the given virtual `address`.
-    pub fn virtual_query(&self, address: Address) -> anyhow::Result<Option<MemoryInformation>> {
+    pub fn virtual_query(&self, address: Address) -> Result<Option<MemoryInformation>, Error> {
         self.handle.virtual_query(address)
     }
 
@@ -253,11 +253,11 @@ impl ProcessInfo for Process {
         self
     }
 
-    fn virtual_query(&self, address: Address) -> anyhow::Result<Option<MemoryInformation>> {
+    fn virtual_query(&self, address: Address) -> Result<Option<MemoryInformation>, Error> {
         Process::virtual_query(self, address)
     }
 
-    fn virtual_memory_snapshot(&self) -> anyhow::Result<Option<Vec<MemoryInformation>>> {
+    fn virtual_memory_snapshot(&self) -> Result<Option<Vec<MemoryInformation>>, Error> {
         self.handle.memory_regions()
     }
 }
@@ -512,7 +512,7 @@ impl<'a, P> Iterator for VirtualMemoryRegions<'a, P>
 where
     P: ProcessInfo,
 {
-    type Item = anyhow::Result<MemoryInformation>;
+    type Item = Result<MemoryInformation, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {

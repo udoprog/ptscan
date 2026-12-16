@@ -109,25 +109,25 @@ impl Progress {
 }
 
 impl ptscan_core::ScanProgress for Progress {
-    fn report_bytes(&mut self, _: Size) -> Result<()> {
+    fn report_bytes(&mut self, _: Size) -> Result<(), ptscan_core::Error> {
         Ok(())
     }
 
-    fn report(&mut self, percentage: usize, results: u64) -> Result<()> {
+    fn report(&mut self, percentage: usize, results: u64) -> Result<(), ptscan_core::Error> {
         self.send(percentage as u32, 0, results);
         Ok(())
     }
 }
 
 impl ptscan_core::PointerScanInitialProgress for Progress {
-    fn report(&mut self, queue: usize, results: usize) -> Result<()> {
+    fn report(&mut self, queue: usize, results: usize) -> Result<(), ptscan_core::Error> {
         self.send(0, queue, results as u64);
         Ok(())
     }
 }
 
 impl ptscan_core::PointerScanBackreferenceProgress for Progress {
-    fn report(&mut self, remaining: usize, results: usize) -> Result<()> {
+    fn report(&mut self, remaining: usize, results: usize) -> Result<(), ptscan_core::Error> {
         self.send(0, remaining, results as u64);
         Ok(())
     }
@@ -299,7 +299,7 @@ impl Shared {
         pointers.shrink_to_fit();
         results.pointers = pointers;
 
-        result
+        Ok(result?)
     }
 
     pub fn cancel_pointer_scan(&self) -> api::PointerScanState {

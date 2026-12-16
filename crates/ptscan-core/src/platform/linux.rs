@@ -243,7 +243,7 @@ impl RawProcess {
     pub(crate) fn virtual_query(
         &self,
         address: Address,
-    ) -> anyhow::Result<Option<MemoryInformation>> {
+    ) -> Result<Option<MemoryInformation>, Error> {
         let maps = self.maps()?;
         let address = address.0;
 
@@ -264,7 +264,7 @@ impl RawProcess {
 
     /// Every region from address zero in order, the same as walking with
     /// [`virtual_query`](Self::virtual_query), from a single read of the maps.
-    pub(crate) fn memory_regions(&self) -> anyhow::Result<Option<Vec<MemoryInformation>>> {
+    pub(crate) fn memory_regions(&self) -> Result<Option<Vec<MemoryInformation>>, Error> {
         let maps = self.maps()?;
         let images = image_paths(&maps);
         let mut regions = Vec::with_capacity(maps.len() * 2);
@@ -683,8 +683,8 @@ impl Thread {
     /// The mapping holding the thread's stack. [`Error::is_unsupported`] if it
     /// cannot be found, which is when a thread other than the main thread is
     /// running rather than blocked.
-    pub fn thread_stack(&self, process: &Process) -> anyhow::Result<AddressRange> {
-        Ok(process.handle.thread_stack(self.thread_id)?)
+    pub fn thread_stack(&self, process: &Process) -> Result<AddressRange, Error> {
+        process.handle.thread_stack(self.thread_id)
     }
 }
 
@@ -933,7 +933,7 @@ mod tests {
 
         let regions = process
             .virtual_memory_regions()
-            .collect::<anyhow::Result<Vec<_>>>()
+            .collect::<Result<Vec<_>, Error>>()
             .unwrap();
 
         let mut previous_end = 0;
@@ -1306,11 +1306,11 @@ mod tests {
     struct NoProgress;
 
     impl ScanProgress for NoProgress {
-        fn report_bytes(&mut self, _: Size) -> anyhow::Result<()> {
+        fn report_bytes(&mut self, _: Size) -> Result<(), Error> {
             Ok(())
         }
 
-        fn report(&mut self, _: usize, _: u64) -> anyhow::Result<()> {
+        fn report(&mut self, _: usize, _: u64) -> Result<(), Error> {
             Ok(())
         }
     }
@@ -2088,13 +2088,13 @@ mod tests {
     struct NoPathProgress;
 
     impl crate::PointerScanInitialProgress for NoPathProgress {
-        fn report(&mut self, _: usize, _: usize) -> anyhow::Result<()> {
+        fn report(&mut self, _: usize, _: usize) -> Result<(), Error> {
             Ok(())
         }
     }
 
     impl crate::PointerScanBackreferenceProgress for NoPathProgress {
-        fn report(&mut self, _: usize, _: usize) -> anyhow::Result<()> {
+        fn report(&mut self, _: usize, _: usize) -> Result<(), Error> {
             Ok(())
         }
     }

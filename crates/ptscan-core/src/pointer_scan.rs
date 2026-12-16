@@ -1,5 +1,8 @@
-use crate::{Address, Base, Location, Offset, Pointer, ProcessHandle, Size, Token, Type};
-use anyhow::anyhow;
+use crate::{
+    error::{Error, Message},
+    Address, Base, Location, Offset, Pointer, ProcessHandle, Size, Token, Type,
+};
+use because::Context as _;
 use hashbrown::{hash_map, HashMap};
 use rayon::slice::ParallelSliceMut as _;
 use std::{collections::VecDeque, convert::TryFrom as _};
@@ -50,12 +53,12 @@ fn path_len(nodes: &[Node], index: u32) -> usize {
 }
 
 pub trait PointerScanInitialProgress {
-    fn report(&mut self, queue: usize, results: usize) -> anyhow::Result<()>;
+    fn report(&mut self, queue: usize, results: usize) -> Result<(), Error>;
 }
 
 pub trait PointerScanBackreferenceProgress {
     /// Report progress during a backreference scan.
-    fn report(&mut self, remaining: usize, results: usize) -> anyhow::Result<()>;
+    fn report(&mut self, remaining: usize, results: usize) -> Result<(), Error>;
 }
 
 /// Helper for performing a pointer scan.
@@ -120,7 +123,7 @@ impl<'a> PointerScan<'a> {
     }
 
     /// Build forward and backward references.
-    pub fn build_references<'v, A, V>(&mut self, addresses: A, values: V) -> anyhow::Result<()>
+    pub fn build_references<'v, A, V>(&mut self, addresses: A, values: V) -> Result<(), Error>
     where
         A: IntoIterator<Item = Address>,
         V: IntoIterator<Item = dynamicvec::Accessor<'v, Type>>,
@@ -171,7 +174,7 @@ impl<'a> PointerScan<'a> {
         needle: Address,
         pointers: &mut Vec<Pointer>,
         progress: &mut impl PointerScanInitialProgress,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), Error> {
         let Self {
             handle,
             cancel,
@@ -215,7 +218,7 @@ impl<'a> PointerScan<'a> {
                         let node = u32::try_from(nodes.len())
                             .ok()
                             .filter(|&node| node != ROOT)
-                            .ok_or_else(|| anyhow!("pointer scan visited too many pointers"))?;
+                            .context(Message::PointerScanOverflow)?;
 
                         nodes.push(Node {
                             parent,
@@ -332,11 +335,11 @@ impl<'a> PointerScan<'a> {
         found: &mut Vec<usize>,
         alternatives: &mut Vec<Alternative>,
         mut f: impl FnMut(&[Offset], &[Alternative]),
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), Error> {
         let mut address = pointer
             .base
             .eval(self.handle)?
-            .ok_or_else(|| anyhow!("could not resolve pointer base to address"))?;
+            .context(Message::PointerBase)?;
 
         let mut path = SVec::new();
         let mut it = pointer.offsets.iter().copied();
@@ -371,7 +374,7 @@ impl<'a> PointerScan<'a> {
         &mut self,
         pointers: &mut Vec<Pointer>,
         progress: &mut impl PointerScanBackreferenceProgress,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), Error> {
         if self.truncated {
             return Ok(());
         }

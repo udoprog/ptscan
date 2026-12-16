@@ -14,8 +14,6 @@ categories = ["data-structures"]
 
 [dependencies]
 dynamicvec = { path = "../dynamicvec" }
-
-anyhow = "1.0.32"
 byteorder = "1.3.4"
 rayon = "1.3.1"
 fixed-map = { version = "0.9.5", features = ["serde"] }
@@ -54,3 +52,6 @@ version = "0.4.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2.191"
+
+[dev-dependencies]
+anyhow = "1.0.32"

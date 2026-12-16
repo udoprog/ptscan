@@ -1,8 +1,9 @@
 use crate::{
     filter_expr::{self, Binary},
-    pointer, ty, value, Address, ProcessId, Size, ThreadId, Type, Value, ValueExpr,
+    pointer, ty, value, Address, AddressRange, BlockError, ProcessId, ScanValuesError, Size,
+    ThreadId, Type, Value, ValueExpr,
 };
-use std::{fmt, io, num};
+use std::{io, num};
 
 #[derive(because::Error)]
 pub struct Error {
@@ -87,6 +88,55 @@ pub(crate) enum Message {
     DecodeUnsized(Type),
     #[message("tried to decode sized {0} as unsized")]
     DecodeSized(Type),
+    #[message("converting integer")]
+    IntegerConversion,
+    #[message("building result addresses")]
+    ResultAddresses,
+    #[message("expanding scan values")]
+    ScanValues,
+    #[message("listing processes")]
+    ListProcesses,
+    #[message("failed to get module name")]
+    ModuleName,
+    #[message("failed to get module info")]
+    ModuleInfo,
+    #[message("for some reason, the stack {0:?} is not aligned with {1}")]
+    StackNotAligned(AddressRange, Size),
+    #[message("adding stack base `{0}` + to stack offset `{1}` overflowed")]
+    StackOffsetOverflow(Address, Size),
+    #[message("argument length mismatch, addresses ({0}) != values ({1}) or initial ({2})")]
+    ArgumentLengthMismatch(usize, usize, usize),
+    #[message("cannot rescan more than {} results", u32::MAX)]
+    TooManyResults,
+    #[message("last values are not stored per result")]
+    LastNotDense,
+    #[message("window span {0} exceeds the buffer")]
+    WindowSpan(usize),
+    #[message("result index {0} out of range")]
+    ResultIndex(usize),
+    #[message("missing expression for value type")]
+    MissingValueExpr,
+    #[message("initial scan into {0} existing results")]
+    InitialScanNotEmpty(usize),
+    #[message("cannot scan for none")]
+    ScanForNone,
+    #[message("bytes `{0}` + range size `{1}` overflowed")]
+    BytesOverflow(Size, Size),
+    #[message("base `{0}` + offset `{1}` out of range")]
+    BaseOffsetOverflow(Address, usize),
+    #[message("BUG: address did not increase during scan: {0} -> {1}")]
+    AddressNotIncreasing(Address, Address),
+    #[message("BUG: attempt to advance by 0 bytes")]
+    AdvanceByZero,
+    #[cfg(windows)]
+    #[message("stack base `{0}` is smaller than stack limit `{1}`")]
+    StackBounds(Address, Address),
+    #[message("range {0:?} is not supported with alignment `{1}`")]
+    RangeAlignment(AddressRange, usize),
+    #[message("pointer scan visited too many pointers")]
+    PointerScanOverflow,
+    #[message("could not resolve pointer base to address")]
+    PointerBase,
 }
 
 #[derive(Debug, because::Source)]
@@ -100,7 +150,9 @@ enum Source {
     ValueParse(ty::ValueParseError),
     Regex(regex::Error),
     TryFromInt(num::TryFromIntError),
-    Process(ProcessError),
+    Block(BlockError),
+    ScanValues(ScanValuesError),
+    Nested(Error),
 }
 
 impl Error {
@@ -147,31 +199,30 @@ impl From<io::Error> for Error {
     }
 }
 
-/// An error from process code which hasn't moved to [`Error`] yet.
-// TODO: remove once the process and platform code returns `Error`.
-pub(crate) struct ProcessError(anyhow::Error);
-
-impl From<anyhow::Error> for ProcessError {
-    fn from(error: anyhow::Error) -> Self {
-        Self(error)
+impl From<num::TryFromIntError> for Error {
+    fn from(error: num::TryFromIntError) -> Self {
+        Self {
+            message: Message::IntegerConversion,
+            source: Some(Box::new(Source::from(error))),
+        }
     }
 }
 
-impl fmt::Debug for ProcessError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(&self.0, f)
+impl From<BlockError> for Error {
+    fn from(error: BlockError) -> Self {
+        Self {
+            message: Message::ResultAddresses,
+            source: Some(Box::new(Source::from(error))),
+        }
     }
 }
 
-impl fmt::Display for ProcessError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.0, f)
-    }
-}
-
-impl std::error::Error for ProcessError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.0.source()
+impl From<ScanValuesError> for Error {
+    fn from(error: ScanValuesError) -> Self {
+        Self {
+            message: Message::ScanValues,
+            source: Some(Box::new(Source::from(error))),
+        }
     }
 }
 

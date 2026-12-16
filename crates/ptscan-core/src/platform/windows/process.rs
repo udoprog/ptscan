@@ -111,14 +111,14 @@ impl RawProcess {
         }
     }
 
-    pub(crate) fn memory_regions(&self) -> anyhow::Result<Option<Vec<MemoryInformation>>> {
+    pub(crate) fn memory_regions(&self) -> Result<Option<Vec<MemoryInformation>>, Error> {
         Ok(None)
     }
 
     pub(crate) fn virtual_query(
         &self,
         address: Address,
-    ) -> anyhow::Result<Option<MemoryInformation>> {
+    ) -> Result<Option<MemoryInformation>, Error> {
         const LENGTH: usize = mem::size_of::<memoryapi::MEMORY_BASIC_INFORMATION>();
 
         let mut mbi: memoryapi::MEMORY_BASIC_INFORMATION = unsafe { mem::zeroed() };
@@ -139,7 +139,7 @@ impl RawProcess {
                 return Ok(None);
             }
 
-            return Err(e.into());
+            return Err(e);
         }
 
         let state = match mbi.State {
@@ -147,7 +147,7 @@ impl RawProcess {
             memoryapi::MEM_FREE => MemoryState::Free,
             memoryapi::MEM_RESERVE => MemoryState::Reserve,
             state => {
-                return Err(Error::from(Message::BadRegionState(state)).into());
+                return Err(Error::from(Message::BadRegionState(state)));
             }
         };
 
@@ -157,7 +157,7 @@ impl RawProcess {
             (_, memoryapi::MEM_MAPPED) => Some(MemoryType::Mapped),
             (_, memoryapi::MEM_PRIVATE) => Some(MemoryType::Private),
             (_, ty) => {
-                return Err(Error::from(Message::BadRegionType(ty)).into());
+                return Err(Error::from(Message::BadRegionType(ty)));
             }
         };
 

@@ -15,7 +15,6 @@ categories = ["data-structures"]
 [dependencies]
 api = { path = "../api", features = ["sqll"] }
 ptscan-core = { path = "../ptscan-core" }
-anyhow = "1.0.32"
 rayon = "1.3.1"
 rust-embed = { version = "8.7.2", default-features = false }
 mime_guess = { version = "2.0.5", default-features = false }
@@ -29,6 +28,7 @@ sqll = { version = "0.15.1", features = ["bundled", "pool"] }
 musli = { version = "0.2.1", features = ["json", "alloc"] }
 tempfile = "3.27.0"
 reinstallme = { version = "0.1.0", features = ["reinstall"] }
+because = "0.2.2"
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.101.0"
@@ -41,4 +41,5 @@ features = [
 ]
 
 [dev-dependencies]
+anyhow = "1.0.105"
 musli-web = { version = "0.7.0", default-features = false, features = ["axum08", "client", "tungstenite029", "format-descriptive"] }

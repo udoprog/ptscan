@@ -4,7 +4,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
-use anyhow::{Context as _, Result, anyhow};
 use ptscan_core::{
     Address, BitSet, FilterExpr, InitialScanConfig, PortablePointer, Process, ProcessHandle,
     Proxy as _, ScanContext, ScanResults, Size, Token, Type, TypeHint, Value, ValueExpr,
@@ -12,6 +11,7 @@ use ptscan_core::{
 };
 use tokio::sync::watch;
 
+use crate::error::{Context as _, Error, Message, Result};
 use crate::scratch::{parse_type, write_at};
 use crate::{Shared, lock, read, write};
 
@@ -302,38 +302,46 @@ impl Shared {
             let handle = read(handle);
 
             return suspended(&handle.process, suspend, || {
-                Ok(handle.rescan_values(
-                    ScanContext::new(&self.pool, Some(token), progress),
-                    &mut generation.results,
-                    &filter,
-                )?)
+                handle
+                    .rescan_values(
+                        ScanContext::new(&self.pool, Some(token), progress),
+                        &mut generation.results,
+                        &filter,
+                    )
+                    .context(Message::Rescanning)
             });
         }
 
         let value_type = {
             let handle = read(handle);
 
-            let filter_type = filter.value_type_of(&*handle, TypeHint::NoHint)?;
-            let value_type = value.value_type_of(&*handle, TypeHint::NoHint)?;
+            let filter_type = filter
+                .value_type_of(&*handle, TypeHint::NoHint)
+                .context(Message::FilterType)?;
+            let value_type = value
+                .value_type_of(&*handle, TypeHint::NoHint)
+                .context(Message::ValueType)?;
 
             // The filter comes first, so that a number in the value expression
             // cannot change what is searched for.
             filter_type
                 .unwrap_or(value_type)
-                .ok_or_else(|| anyhow!("cannot determine type of value"))?
+                .ok_or_else(|| Error::from(Message::UnknownValueType))?
         };
 
         refresh_modules(handle)?;
         let handle = read(handle);
-        let mut results = ScanResults::empty(value_type)?;
+        let mut results = ScanResults::empty(value_type).context(Message::PreparingResults)?;
 
         let result = suspended(&handle.process, suspend, || {
-            Ok(handle.initial_scan_results(
-                ScanContext::new(&self.pool, Some(token), progress),
-                &filter,
-                &mut results,
-                config,
-            )?)
+            handle
+                .initial_scan_results(
+                    ScanContext::new(&self.pool, Some(token), progress),
+                    &filter,
+                    &mut results,
+                    config,
+                )
+                .context(Message::Scanning)
         });
 
         *generation = Some(Generation { results, value });
@@ -592,12 +600,12 @@ fn value_error_message(expr: &ValueExpr, error: &ptscan_core::Error) -> String {
 pub(crate) fn refresh_modules(handle: &RwLock<ProcessHandle>) -> Result<()> {
     let (modules, threads) = {
         let handle = read(handle);
-        let modules = handle.get_modules()?;
+        let modules = handle.get_modules().context(Message::LoadingModules)?;
         // Threads only name stack-relative results, so a platform without
         // thread listing scans without them.
         let threads = match handle.get_threads_with_modules(&modules) {
             Err(e) if e.is_unsupported() => Vec::new(),
-            result => result?,
+            result => result.context(Message::LoadingThreads)?,
         };
         (modules, threads)
     };
@@ -622,11 +630,11 @@ fn suspended<T>(process: &Process, suspend: bool, f: impl FnOnce() -> Result<T>)
         return f();
     }
 
-    process.suspend().context("failed to suspend process")?;
+    process.suspend().context(Message::SuspendingProcess)?;
     let guard = Resume(process);
     let result = f();
     std::mem::forget(guard);
-    let resumed = process.resume().context("failed to resume process");
+    let resumed = process.resume().context(Message::ResumingProcess);
     let value = result?;
     resumed?;
     Ok(value)

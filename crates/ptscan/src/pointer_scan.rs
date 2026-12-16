@@ -6,13 +6,13 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
-use anyhow::{Result, anyhow};
 use ptscan_core::{
     Base, BlockAddresses, FilterExpr, FollowablePointer as _, Pointer, PointerScan, PortableBase,
     PortablePointer, ProcessHandle, ScanContext, Size, Token, Type, ValueExpr, Values,
 };
 use tokio::sync::watch;
 
+use crate::error::{Context as _, Message, Result};
 use crate::export::{self, Refused};
 use crate::{Shared, lock, read};
 
@@ -232,12 +232,14 @@ impl Shared {
         let handle = read(handle);
 
         let needle = pointer
-            .follow_default(&handle)?
-            .ok_or_else(|| anyhow!("failed to follow pointer `{pointer}` to an address"))?;
+            .follow_default(&handle)
+            .with_context(|| Message::FollowingPointer(pointer.to_string()))?
+            .with_context(|| Message::PointerUnfollowed(pointer.to_string()))?;
 
-        let filter = FilterExpr::pointer(ValueExpr::Value, &handle.process)?;
+        let filter = FilterExpr::pointer(ValueExpr::Value, &handle.process)
+            .context(Message::PreparingPointerScan)?;
         let width = handle.process.pointer_width;
-        let mut addresses = BlockAddresses::new(1)?;
+        let mut addresses = BlockAddresses::new(1).context(Message::PreparingPointerScan)?;
         let mut values = Values::new(width.into_type());
 
         let progress = |stage| Progress {
@@ -245,23 +247,28 @@ impl Shared {
             stage,
         };
 
-        handle.initial_scan(
-            ScanContext::new(
-                &self.pool,
-                Some(token),
-                progress(api::PointerScanStage::Initial),
-            ),
-            &filter,
-            &mut addresses,
-            &mut values,
-            Default::default(),
-        )?;
+        handle
+            .initial_scan(
+                ScanContext::new(
+                    &self.pool,
+                    Some(token),
+                    progress(api::PointerScanStage::Initial),
+                ),
+                &filter,
+                &mut addresses,
+                &mut values,
+                Default::default(),
+            )
+            .context(Message::ScanningPointers)?;
 
         let mut scan = PointerScan::new(&self.pool, &handle, token);
-        scan.max_depth = usize::try_from(settings.max_depth)?;
+        scan.max_depth =
+            usize::try_from(settings.max_depth).context(Message::SettingOutOfRange("depth"))?;
         scan.max_offset = Size::new(settings.max_offset.into());
-        scan.max_paths = usize::try_from(settings.max_paths)?;
-        scan.build_references(addresses.iter(), values.iter())?;
+        scan.max_paths =
+            usize::try_from(settings.max_paths).context(Message::SettingOutOfRange("paths"))?;
+        scan.build_references(addresses.iter(), values.iter())
+            .context(Message::BuildingReferences)?;
         drop((addresses, values));
 
         let mut pointers = Vec::new();
@@ -275,7 +282,8 @@ impl Shared {
             scan.backreference_scan(
                 &mut pointers,
                 &mut progress(api::PointerScanStage::Backreferences),
-            )?;
+            )
+            .context(Message::ScanningBackreferences)?;
         }
 
         results.truncated = scan.truncated();
@@ -299,7 +307,7 @@ impl Shared {
         pointers.shrink_to_fit();
         results.pointers = pointers;
 
-        Ok(result?)
+        result.context(Message::ScanningPaths)
     }
 
     pub fn cancel_pointer_scan(&self) -> api::PointerScanState {

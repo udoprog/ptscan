@@ -10,7 +10,6 @@ use std::ptr;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
-use anyhow::{Context as _, Result, anyhow};
 use tokio::sync::{oneshot, watch};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -26,6 +25,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     TrackPopupMenu, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
     WNDCLASSW, WS_DISABLED,
 };
+
+use crate::main_error::{Context as _, Error, Message, Result};
 
 /// The message the shell sends about the icon.
 const TRAY_MESSAGE: u32 = WM_APP + 1;
@@ -98,7 +99,7 @@ impl Window {
         };
 
         if window.is_null() {
-            return Err(io::Error::last_os_error()).context("making a window for the tray icon");
+            return Err(io::Error::last_os_error()).context(Message::MakingTrayWindow);
         }
 
         Ok(Self(window))
@@ -209,7 +210,7 @@ fn serve(
     let mut data = notify_data(window.0, icon, &label(&state.borrow_and_update()));
 
     if unsafe { Shell_NotifyIconW(NIM_ADD, &data) } == 0 {
-        _ = ready.send(Err(io::Error::last_os_error()).context("adding the tray icon"));
+        _ = ready.send(Err(io::Error::last_os_error()).context(Message::AddingTrayIcon));
         return;
     }
 
@@ -297,11 +298,11 @@ impl Tray {
         let thread = std::thread::Builder::new()
             .name("tray".to_owned())
             .spawn(move || serve(ready, theirs, open, quit))
-            .context("spawning the tray thread")?;
+            .context(Message::SpawningTray)?;
 
         let window = match window.recv() {
             Ok(result) => result?,
-            Err(..) => return Err(anyhow!("the tray thread ended before showing the icon")),
+            Err(..) => return Err(Error::from(Message::TrayEnded)),
         };
 
         let mut changes = state;

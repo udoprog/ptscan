@@ -8,12 +8,12 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, anyhow};
 use api::{ConfigField, ConfigKey};
 use musli::{Decode, Encode};
 use ptscan_core::{Address, PortableBase, PortablePointer, ProcessHandle, Proxy as _, Type, Value};
 
 use crate::db::{self, Changes, Db, StoredWatch};
+use crate::error::{Context as _, Message, Result, blocking};
 use crate::export::{self, Export};
 use crate::{Shared, lock, read};
 
@@ -331,11 +331,7 @@ impl Shared {
         T: Send + 'static,
     {
         let this = self.clone();
-        let output = tokio::task::spawn_blocking(move || {
-            this.with_scratch(|scratch, handle| f(&this, scratch, handle))
-        })
-        .await?;
-        Ok(output)
+        blocking(move || this.with_scratch(|scratch, handle| f(&this, scratch, handle))).await
     }
 
     /// The database and open session watches are written to, if any.
@@ -653,7 +649,7 @@ impl Shared {
         };
 
         let entries = u64::try_from(file.entries.len()).unwrap_or(u64::MAX);
-        let written = tokio::task::spawn_blocking(move || export::write(&path, &file)).await?;
+        let written = blocking(move || export::write(&path, &file)).await?;
 
         Ok(match written {
             Ok(()) => api::SaveScratchResponse {
@@ -675,7 +671,7 @@ impl Shared {
         request: api::LoadScratchRequest,
     ) -> Result<api::LoadScratchResponse> {
         let api::LoadScratchRequest { path, replace } = request;
-        let read = tokio::task::spawn_blocking(move || export::read::<ScratchFile>(&path)).await?;
+        let read = blocking(move || export::read::<ScratchFile>(&path)).await?;
 
         let refuse = |refusal, error| async move {
             let list = self
@@ -773,8 +769,9 @@ impl Shared {
 fn write_value(handle: &ProcessHandle, pointer: &PortablePointer, value: &Value) -> Result<()> {
     let address = handle
         .address_proxy(pointer)
-        .address()?
-        .ok_or_else(|| anyhow!("pointer `{pointer}` does not follow to an address"))?;
+        .address()
+        .with_context(|| Message::FollowingPointer(pointer.to_string()))?
+        .with_context(|| Message::PointerNoAddress(pointer.to_string()))?;
 
     write_at(handle, address, value)
 }
@@ -783,11 +780,18 @@ pub(crate) fn write_at(handle: &ProcessHandle, address: Address, value: &Value) 
     let mut buf = Vec::new();
 
     if !value.encode(&handle.process, &mut buf) {
-        return Err(anyhow!("value `{value}` cannot be encoded"));
+        return Err(Message::ValueNotEncodable(value.to_string()).into());
     }
 
-    if !handle.process.write_process_memory(address, &buf)? {
-        return Err(anyhow!("could not write {} bytes at {address}", buf.len()));
+    let len = buf.len();
+
+    let written = handle
+        .process
+        .write_process_memory(address, &buf)
+        .context(Message::WritingMemory { len, address })?;
+
+    if !written {
+        return Err(Message::MemoryNotWritten { len, address }.into());
     }
 
     Ok(())

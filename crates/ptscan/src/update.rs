@@ -1,7 +1,8 @@
 //! `ptscan update`: replaces the running binary with the latest GitHub release.
 
-use anyhow::Result;
 use reinstallme::reinstall::{Check, Event, Reporter, Update};
+
+use crate::main_error::{Context as _, Message, Result};
 
 /// Updates the running ptscan to the latest release, unless it is already up to date.
 pub fn update() -> Result<()> {
@@ -14,11 +15,13 @@ pub fn update() -> Result<()> {
     let update =
         Update::new("ptscan", "udoprog/ptscan", env!("CARGO_PKG_VERSION")).reporter(reporter);
 
-    match update.check()? {
+    match update.check().context(Message::CheckingUpdate)? {
         Check::UpToDate { current, .. } => println!("ptscan {current} is up to date"),
         Check::Available(pending) => {
             let (from, to) = (pending.current().to_owned(), pending.latest().to_owned());
-            pending.install()?;
+            pending
+                .install()
+                .with_context(|| Message::InstallingUpdate(to.clone()))?;
             println!("ptscan updated from {from} to {to}");
         }
     }

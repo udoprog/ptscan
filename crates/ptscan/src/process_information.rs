@@ -1,10 +1,10 @@
 //! Modules, threads and memory regions of the attached process.
 
-use anyhow::{Context as _, Result};
 use ptscan_core::{
     AddressRange, MemoryInformation, ModulesState, ProcessHandle, ProcessInfo as _, ProcessThread,
 };
 
+use crate::error::{Context as _, Message, Result};
 use crate::{Shared, lock, read};
 
 fn region(
@@ -54,9 +54,7 @@ fn collect(
     filter: &api::MemoryFilter,
     info: &mut api::ProcessInformation,
 ) -> Result<()> {
-    let modules = handle
-        .get_modules()
-        .context("failed to get information on modules")?;
+    let modules = handle.get_modules().context(Message::ModuleInformation)?;
 
     info.name = modules.process_name.clone();
     info.file_name = modules
@@ -76,7 +74,7 @@ fn collect(
 
     let threads = handle
         .get_threads_with_modules(&modules)
-        .context("failed to get information on threads")?;
+        .context(Message::ThreadInformation)?;
 
     info.threads = threads
         .iter()
@@ -89,7 +87,7 @@ fn collect(
         .collect();
 
     for m in handle.process.virtual_memory_regions() {
-        let m = m.context("failed to get memory information")?;
+        let m = m.context(Message::MemoryInformation)?;
         let region = region(&m, &modules, &threads);
 
         if matches(filter, &region) {

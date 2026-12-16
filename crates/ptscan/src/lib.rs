@@ -298,6 +298,7 @@ mod origin;
 pub use self::db::Db;
 pub use self::files::Places;
 pub use self::origin::DevOrigin;
+mod error;
 mod pointer_scan;
 mod process_information;
 mod scan;
@@ -308,7 +309,6 @@ pub mod web;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Instant;
 
-use anyhow::{Result, anyhow};
 use axum::Router;
 use axum::extract::State;
 use axum::extract::ws::{WebSocket, WebSocketUpgrade};
@@ -319,6 +319,9 @@ use musli_web::{axum08, ws};
 use ptscan_core::ProcessHandle;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
+
+use self::error::{Context as _, Message, blocking};
+pub use self::error::{Error, Result};
 
 /// State shared by every connection.
 pub struct Shared {
@@ -431,8 +434,9 @@ impl Shared {
     }
 
     fn attach(&self, pid: u32) -> Result<(api::AttachState, api::SessionTarget)> {
-        let mut handle = ProcessHandle::open(pid)?
-            .ok_or_else(|| anyhow!("process {pid} does not exist or cannot be opened"))?;
+        let mut handle = ProcessHandle::open(pid)
+            .context(Message::OpeningProcess(pid))?
+            .context(Message::MissingProcess(pid))?;
 
         // A process which is still starting may not have its modules listed
         // yet; they are then loaded once a scan or scratch entry needs them.
@@ -483,7 +487,7 @@ impl Shared {
 pub fn list_processes() -> Result<api::ListProcessesResponse> {
     let mut response = api::ListProcessesResponse::default();
 
-    for pid in ptscan_core::processes()? {
+    for pid in ptscan_core::processes().context(Message::ListingProcesses)? {
         let result = ptscan_core::Process::builder()
             .query_information()
             .vm_read()
@@ -526,7 +530,8 @@ pub async fn serve_until(
     let service = router(shared).into_make_service_with_connect_info::<origin::Connection>();
     axum::serve(listener, service)
         .with_graceful_shutdown(shutdown)
-        .await?;
+        .await
+        .context(Message::Accepting)?;
     Ok(())
 }
 
@@ -550,7 +555,10 @@ async fn run(socket: WebSocket, shared: Arc<Shared>) -> Result<()> {
         shared: shared.clone(),
     };
 
-    let mut server = axum08::server(socket, handler).connect().await?;
+    let mut server = axum08::server(socket, handler)
+        .connect()
+        .await
+        .context(Message::ConnectingWebsocket)?;
 
     loop {
         tokio::select! {
@@ -560,7 +568,7 @@ async fn run(socket: WebSocket, shared: Arc<Shared>) -> Result<()> {
                 }
 
                 let event = state.borrow_and_update().clone();
-                server.broadcast(event)?;
+                server.broadcast(event).context(Message::SendingEvent)?;
             }
             changed = scan_state.changed() => {
                 if changed.is_err() {
@@ -568,7 +576,7 @@ async fn run(socket: WebSocket, shared: Arc<Shared>) -> Result<()> {
                 }
 
                 let event = scan_state.borrow_and_update().clone();
-                server.broadcast(event)?;
+                server.broadcast(event).context(Message::SendingEvent)?;
             }
             changed = progress.changed() => {
                 if changed.is_err() {
@@ -576,7 +584,7 @@ async fn run(socket: WebSocket, shared: Arc<Shared>) -> Result<()> {
                 }
 
                 let event = progress.borrow_and_update().clone();
-                server.broadcast(event)?;
+                server.broadcast(event).context(Message::SendingEvent)?;
             }
             changed = scratch.changed() => {
                 if changed.is_err() {
@@ -584,7 +592,7 @@ async fn run(socket: WebSocket, shared: Arc<Shared>) -> Result<()> {
                 }
 
                 let event = scratch.borrow_and_update().clone();
-                server.broadcast(event)?;
+                server.broadcast(event).context(Message::SendingEvent)?;
             }
             changed = pointer_state.changed() => {
                 if changed.is_err() {
@@ -592,7 +600,7 @@ async fn run(socket: WebSocket, shared: Arc<Shared>) -> Result<()> {
                 }
 
                 let event = pointer_state.borrow_and_update().clone();
-                server.broadcast(event)?;
+                server.broadcast(event).context(Message::SendingEvent)?;
             }
             changed = pointer_progress.changed() => {
                 if changed.is_err() {
@@ -600,7 +608,7 @@ async fn run(socket: WebSocket, shared: Arc<Shared>) -> Result<()> {
                 }
 
                 let event = pointer_progress.borrow_and_update().clone();
-                server.broadcast(event)?;
+                server.broadcast(event).context(Message::SendingEvent)?;
             }
             changed = session_state.changed() => {
                 if changed.is_err() {
@@ -608,10 +616,10 @@ async fn run(socket: WebSocket, shared: Arc<Shared>) -> Result<()> {
                 }
 
                 let event = session_state.borrow_and_update().clone();
-                server.broadcast(event)?;
+                server.broadcast(event).context(Message::SendingEvent)?;
             }
             result = server.run() => {
-                result?;
+                result.context(Message::ServingWebsocket)?;
                 break;
             }
         }
@@ -637,7 +645,7 @@ impl ws::Handler for Handler {
     ) -> Self::Response {
         match id {
             api::Request::ListProcesses => {
-                let response = tokio::task::spawn_blocking(list_processes).await??;
+                let response = blocking(list_processes).await??;
                 outgoing.write(response);
             }
             api::Request::Attach => {
@@ -646,8 +654,7 @@ impl ws::Handler for Handler {
                 };
 
                 let shared = self.shared.clone();
-                let result =
-                    tokio::task::spawn_blocking(move || shared.attach(request.pid)).await?;
+                let result = blocking(move || shared.attach(request.pid)).await?;
 
                 let response = match result {
                     Ok((state, target)) => {
@@ -677,8 +684,7 @@ impl ws::Handler for Handler {
                 };
 
                 let shared = self.shared.clone();
-                let response =
-                    tokio::task::spawn_blocking(move || shared.start_scan(request)).await?;
+                let response = blocking(move || shared.start_scan(request)).await?;
                 outgoing.write(response);
             }
             api::Request::CancelScan => {
@@ -702,10 +708,8 @@ impl ws::Handler for Handler {
                 };
 
                 let shared = self.shared.clone();
-                let result = tokio::task::spawn_blocking(move || {
-                    shared.scan_results(request.offset, request.limit)
-                })
-                .await?;
+                let result =
+                    blocking(move || shared.scan_results(request.offset, request.limit)).await?;
 
                 let response = result.unwrap_or_else(|e| api::ScanResultsResponse {
                     offset: request.offset,
@@ -721,10 +725,8 @@ impl ws::Handler for Handler {
                 };
 
                 let shared = self.shared.clone();
-                let response = tokio::task::spawn_blocking(move || {
-                    shared.remove_scan_results(&request.addresses)
-                })
-                .await?;
+                let response =
+                    blocking(move || shared.remove_scan_results(&request.addresses)).await?;
                 outgoing.write(response);
             }
             api::Request::WriteScanValue => {
@@ -733,13 +735,12 @@ impl ws::Handler for Handler {
                 };
 
                 let shared = self.shared.clone();
-                let response =
-                    tokio::task::spawn_blocking(move || shared.write_scan_value(request)).await?;
+                let response = blocking(move || shared.write_scan_value(request)).await?;
                 outgoing.write(response);
             }
             api::Request::GetScratch => {
                 let shared = self.shared.clone();
-                outgoing.write(tokio::task::spawn_blocking(move || shared.scratch()).await?);
+                outgoing.write(blocking(move || shared.scratch()).await?);
             }
             api::Request::AddScratch => {
                 let Some(request) = incoming.read::<api::AddScratchRequest>() else {
@@ -761,9 +762,7 @@ impl ws::Handler for Handler {
                 };
 
                 let shared = self.shared.clone();
-                let response =
-                    tokio::task::spawn_blocking(move || shared.write_scratch_value(request))
-                        .await?;
+                let response = blocking(move || shared.write_scratch_value(request)).await?;
                 outgoing.write(response);
             }
             api::Request::RemoveScratch => {
@@ -810,10 +809,9 @@ impl ws::Handler for Handler {
                 }
 
                 let shared = self.shared.clone();
-                let response = tokio::task::spawn_blocking(move || {
-                    shared.start_pointer_scan(request.id, request.settings)
-                })
-                .await?;
+                let response =
+                    blocking(move || shared.start_pointer_scan(request.id, request.settings))
+                        .await?;
                 outgoing.write(response);
             }
             api::Request::SavePointerScan => {
@@ -822,9 +820,7 @@ impl ws::Handler for Handler {
                 };
 
                 let shared = self.shared.clone();
-                let response =
-                    tokio::task::spawn_blocking(move || shared.save_pointer_scan(request.path))
-                        .await?;
+                let response = blocking(move || shared.save_pointer_scan(request.path)).await?;
                 outgoing.write(response);
             }
             api::Request::LoadPointerScan => {
@@ -833,9 +829,7 @@ impl ws::Handler for Handler {
                 };
 
                 let shared = self.shared.clone();
-                let response =
-                    tokio::task::spawn_blocking(move || shared.load_pointer_scan(request.path))
-                        .await?;
+                let response = blocking(move || shared.load_pointer_scan(request.path)).await?;
                 outgoing.write(response);
             }
             api::Request::CancelPointerScan => {
@@ -850,10 +844,9 @@ impl ws::Handler for Handler {
                 };
 
                 let shared = self.shared.clone();
-                let response = tokio::task::spawn_blocking(move || {
-                    shared.pointer_scan_results(request.offset, request.limit)
-                })
-                .await?;
+                let response =
+                    blocking(move || shared.pointer_scan_results(request.offset, request.limit))
+                        .await?;
                 outgoing.write(response);
             }
             api::Request::GetProcessInformation => {
@@ -862,10 +855,8 @@ impl ws::Handler for Handler {
                 };
 
                 let shared = self.shared.clone();
-                let response = tokio::task::spawn_blocking(move || {
-                    shared.process_information(&request.filter)
-                })
-                .await?;
+                let response =
+                    blocking(move || shared.process_information(&request.filter)).await?;
                 outgoing.write(response);
             }
             api::Request::GetSessionState => {
@@ -930,7 +921,7 @@ impl ws::Handler for Handler {
                 };
 
                 let shared = self.shared.clone();
-                let response = tokio::task::spawn_blocking(move || {
+                let response = blocking(move || {
                     files::list_directory(request.path.as_deref(), request.nearest, &shared.places)
                 })
                 .await?;

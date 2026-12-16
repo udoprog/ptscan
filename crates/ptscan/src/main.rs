@@ -1,15 +1,17 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
-use std::process;
+use std::process::{self, ExitCode};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context as _, Result};
 use clap::{Parser, Subcommand};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tracing_subscriber::EnvFilter;
 
+use self::main_error::{Context as _, Message, Result};
+
+mod main_error;
 #[cfg(windows)]
 mod tray;
 mod update;
@@ -44,7 +46,17 @@ enum Command {
     Update,
 }
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
+    match try_main() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{}", error.report());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn try_main() -> Result<()> {
     let args = Args::parse();
 
     if let Some(Command::Update) = args.command {
@@ -60,7 +72,7 @@ fn main() -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .context("building the runtime")?;
+        .context(Message::BuildingRuntime)?;
 
     let result = runtime.block_on(run(args));
     // A scan blocking a worker thread would otherwise keep the process alive.
@@ -71,17 +83,17 @@ fn main() -> Result<()> {
 async fn run(args: Args) -> Result<()> {
     let path = match args.db {
         Some(path) => path,
-        None => ptscan::db::default_path().context("finding the database; pass --db")?,
+        None => ptscan::db::default_path().context(Message::FindingDatabase)?,
     };
 
-    let db = ptscan::Db::open(&path)?;
+    let db = ptscan::Db::open(&path).context(Message::PreparingDatabase)?;
     tracing::info!("Using the database at {}", path.display());
 
     let listener = TcpListener::bind(args.bind)
         .await
-        .with_context(|| format!("binding {}", args.bind))?;
+        .context(Message::Binding(args.bind))?;
 
-    let url = url(listener.local_addr()?);
+    let url = url(listener.local_addr().context(Message::LocalAddress)?);
     tracing::info!("Serving the web UI on {url}");
 
     if !ptscan::web::is_embedded() {
@@ -108,7 +120,7 @@ async fn run(args: Args) -> Result<()> {
     shared
         .open_last_session()
         .await
-        .context("Opening the last session")?;
+        .context(Message::OpeningLastSession)?;
 
     let (quit, quitting) = oneshot::channel::<()>();
 
@@ -147,7 +159,9 @@ async fn run(args: Args) -> Result<()> {
         }
     };
 
-    let result = ptscan::serve_until(listener, shared, shutdown).await;
+    let result = ptscan::serve_until(listener, shared, shutdown)
+        .await
+        .context(Message::Serving);
 
     #[cfg(windows)]
     if let Some(tray) = tray {
@@ -184,7 +198,7 @@ fn open_browser(url: &str) -> Result<()> {
         command
     };
 
-    let mut child = command.spawn().context("spawning browser")?;
+    let mut child = command.spawn().context(Message::SpawningBrowser)?;
     std::thread::spawn(move || child.wait());
     Ok(())
 }

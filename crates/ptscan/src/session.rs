@@ -5,11 +5,11 @@
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context as _, Result, anyhow, bail};
 use api::{ConfigField, ConfigKey};
 
 use crate::Shared;
 use crate::db::{self, Changes, Db, Setting};
+use crate::error::{Context as _, Message, Result};
 
 const DEFAULT_NAME: &str = "Default";
 
@@ -149,7 +149,7 @@ fn validate_layout(layout: &api::Layout) -> Result<()> {
         .iter()
         .any(|share| *share > max)
     {
-        bail!("A region's share must be at most {max}");
+        return Err(Message::LayoutShare(max).into());
     }
 
     Ok(())
@@ -159,7 +159,7 @@ fn validate_name(name: &str) -> Result<String> {
     let name = name.trim();
 
     if name.is_empty() {
-        bail!("A session needs a name");
+        return Err(Message::MissingName.into());
     }
 
     Ok(name.to_owned())
@@ -169,19 +169,19 @@ fn validate_pointer_scan(settings: &api::PointerScanSettings) -> Result<()> {
     let max = api::PointerScanSettings::MAX_DEPTH;
 
     if !(1..=max).contains(&settings.max_depth) {
-        bail!("The depth must be between 1 and {max}");
+        return Err(Message::Depth(max).into());
     }
 
     let max = api::PointerScanSettings::MAX_OFFSET;
 
     if !(1..=max).contains(&settings.max_offset) {
-        bail!("The offset must be between 1 and {max:#x}");
+        return Err(Message::Offset(max).into());
     }
 
     let max = api::PointerScanSettings::MAX_PATHS;
 
     if !(1..=max).contains(&settings.max_paths) {
-        bail!("The most paths must be between 1 and {max}");
+        return Err(Message::Paths(max).into());
     }
 
     Ok(())
@@ -198,9 +198,7 @@ impl Shared {
     }
 
     fn db_for_sessions(&self) -> Result<&Db> {
-        self.db
-            .as_ref()
-            .ok_or_else(|| anyhow!("Sessions need a database"))
+        self.db.as_ref().context(Message::MissingDatabase)
     }
 
     fn respond(&self, result: Result<()>) -> api::SessionResponse {
@@ -260,11 +258,8 @@ impl Shared {
         let config = db
             .session_config(id)
             .await
-            .with_context(|| format!("Loading session {id}"))?;
-        let watches = db
-            .watches(id)
-            .await
-            .with_context(|| format!("Loading the watches of session {id}"))?;
+            .context(Message::LoadingSession(id))?;
+        let watches = db.watches(id).await.context(Message::LoadingWatches(id))?;
 
         let opened = now();
         let mut changes = Changes::new();
@@ -320,7 +315,7 @@ impl Shared {
             let _guard = self.session_lock.lock().await;
 
             if !self.has_session(id) {
-                bail!("No session {id}");
+                return Err(Message::MissingSession(id).into());
             }
 
             let mut changes = Changes::new();
@@ -345,7 +340,7 @@ impl Shared {
             let _guard = self.session_lock.lock().await;
 
             if !self.has_session(id) {
-                bail!("No session {id}");
+                return Err(Message::MissingSession(id).into());
             }
 
             self.open_locked(db, id).await
@@ -360,11 +355,11 @@ impl Shared {
             let _guard = self.session_lock.lock().await;
 
             if self.session_state.borrow().current == Some(id) {
-                bail!("The open session cannot be deleted");
+                return Err(Message::DeletingOpenSession.into());
             }
 
             if !self.has_session(id) {
-                bail!("No session {id}");
+                return Err(Message::MissingSession(id).into());
             }
 
             db.delete_session(id).await?;

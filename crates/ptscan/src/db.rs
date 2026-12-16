@@ -11,13 +11,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow};
 use api::ConfigKey;
 use musli::alloc::Global;
 use musli::mode::Text;
 use musli::{Decode, Encode};
 use rust_embed::RustEmbed;
-use sqll::{JournalMode, OpenOptions, Pool, PoolBuilder, Statements, Synchronous, TypedStatement};
+use sqll::{
+    JournalMode, OpenOptions, Pool, PoolBuilder, PoolError, Statements, Synchronous, TypedStatement,
+};
+
+use crate::error::{Context as _, Message, Result, Source};
 
 /// The migrations, applied in ascending filename order. The first is the
 /// whole current schema; the rest are `YYYY-MM-DD-NN-name.sql` changes.
@@ -113,11 +116,11 @@ where
         value,
     };
 
-    Ok(musli::json::to_string(&envelope)?)
+    musli::json::to_string(&envelope).context(Message::EncodingSetting)
 }
 
 /// Decode a stored value, or `None` if it was stored under another version.
-pub(crate) fn decode<T>(json: &str) -> Result<Option<T>>
+pub(crate) fn decode<T>(json: &str) -> Result<Option<T>, musli::json::Error>
 where
     T: Setting,
 {
@@ -150,7 +153,7 @@ impl Db {
             && !dir.as_os_str().is_empty()
         {
             fs::create_dir_all(dir)
-                .with_context(|| format!("Creating database directory {}", dir.display()))?;
+                .with_context(|| Message::CreatingDatabaseDirectory(dir.to_owned()))?;
         }
 
         let mut first = OpenOptions::new();
@@ -162,9 +165,9 @@ impl Db {
 
         let migrated = first
             .open(path)
-            .with_context(|| format!("Opening database {}", path.display()))?;
+            .with_context(|| Message::OpeningDatabase(path.to_owned()))?;
 
-        do_migrations(&migrated).context("Running migrations")?;
+        do_migrations(&migrated)?;
 
         let mut options = OpenOptions::new();
         options
@@ -179,7 +182,7 @@ impl Db {
 
         let pool = PoolBuilder::new(options, 4)
             .open(path)
-            .with_context(|| format!("Opening connection pool for {}", path.display()))?;
+            .with_context(|| Message::OpeningPool(path.to_owned()))?;
 
         drop(migrated);
         Ok(Db {
@@ -197,7 +200,9 @@ impl Db {
                     .query()?
                     .collect::<Result<Vec<_>, sqll::Error>>()
             })
-            .await??;
+            .await;
+
+        let rows = flatten(rows).context(Message::ReadingConfig)?;
 
         let mut out = BTreeMap::new();
 
@@ -222,13 +227,15 @@ impl Db {
         let json = self
             .pool
             .read(move |r| r.select_config_value.bind((key,))?.first())
-            .await??;
+            .await;
+
+        let json = flatten(json).context(Message::ReadingConfigKey(key))?;
 
         let Some(json) = json else {
             return Ok(None);
         };
 
-        let value = decode(&json).with_context(|| format!("Decoding configuration {key}"))?;
+        let value = decode(&json).context(Message::DecodingConfig(key))?;
 
         if value.is_none() {
             tracing::warn!(%key, "Ignoring configuration stored under another version");
@@ -243,17 +250,23 @@ impl Db {
     {
         let json = encode(value)?;
 
-        self.pool
+        let result = self
+            .pool
             .write(move |w| w.transaction(|w, _| w.upsert_config.execute((key, json.as_str()))))
-            .await??;
+            .await;
+
+        flatten(result).context(Message::WritingConfig(key))?;
 
         Ok(())
     }
 
     pub async fn remove_config(&self, key: ConfigKey) -> Result<()> {
-        self.pool
+        let result = self
+            .pool
             .write(move |w| w.transaction(|w, _| w.delete_config.execute((key,))))
-            .await??;
+            .await;
+
+        flatten(result).context(Message::RemovingConfig(key))?;
 
         Ok(())
     }
@@ -266,7 +279,9 @@ impl Db {
                     .query()?
                     .collect::<Result<Vec<_>, sqll::Error>>()
             })
-            .await??;
+            .await;
+
+        let ids = flatten(ids).context(Message::ListingSessions)?;
 
         Ok(ids
             .into_iter()
@@ -276,8 +291,8 @@ impl Db {
 
     /// Every setting of a session, by key. A key this build does not know is
     /// skipped with a warning.
-    pub async fn session_config(&self, id: u64) -> Result<BTreeMap<ConfigKey, String>> {
-        let id = i64::try_from(id)?;
+    pub async fn session_config(&self, session: u64) -> Result<BTreeMap<ConfigKey, String>> {
+        let id = to_sql(session)?;
 
         let rows = self
             .pool
@@ -286,7 +301,9 @@ impl Db {
                     .bind((id,))?
                     .collect::<Result<Vec<_>, sqll::Error>>()
             })
-            .await??;
+            .await;
+
+        let rows = flatten(rows).context(Message::ReadingSession(session))?;
 
         let mut out = BTreeMap::new();
 
@@ -310,26 +327,32 @@ impl Db {
             .pool
             .write(move |w| {
                 w.transaction(|w, _| {
-                    let id = w
-                        .insert_session
-                        .query()?
-                        .first()?
-                        .ok_or_else(|| anyhow!("Inserting a session returned no id"))?;
+                    let Some(id) = w.insert_session.query()?.first()? else {
+                        return Ok(None);
+                    };
+
                     apply(w, id, &changes)?;
-                    Ok::<_, anyhow::Error>(id)
+                    Ok(Some(id))
                 })
             })
-            .await??;
+            .await;
 
-        Ok(u64::try_from(id)?)
+        let id = flatten(id)
+            .context(Message::CreatingSession)?
+            .context(Message::MissingSessionId)?;
+
+        from_sql(id)
     }
 
-    pub async fn update_session(&self, id: u64, changes: Changes) -> Result<()> {
-        let id = i64::try_from(id)?;
+    pub async fn update_session(&self, session: u64, changes: Changes) -> Result<()> {
+        let id = to_sql(session)?;
 
-        self.pool
+        let result = self
+            .pool
             .write(move |w| w.transaction(|w, _| apply(w, id, &changes)))
-            .await??;
+            .await;
+
+        flatten(result).context(Message::UpdatingSession(session))?;
 
         Ok(())
     }
@@ -338,7 +361,7 @@ impl Db {
     /// `current` in the global settings.
     pub async fn open_session<T>(
         &self,
-        id: u64,
+        session: u64,
         changes: Changes,
         current: ConfigKey,
         value: &T,
@@ -346,28 +369,34 @@ impl Db {
     where
         T: Setting,
     {
-        let id = i64::try_from(id)?;
+        let id = to_sql(session)?;
         let json = encode(value)?;
 
-        self.pool
+        let result = self
+            .pool
             .write(move |w| {
                 w.transaction(|w, _| {
                     apply(w, id, &changes)?;
                     w.upsert_config.execute((current, json.as_str()))
                 })
             })
-            .await??;
+            .await;
+
+        flatten(result).context(Message::OpeningSession(session))?;
 
         Ok(())
     }
 
     /// Delete a session and every setting it holds.
-    pub async fn delete_session(&self, id: u64) -> Result<()> {
-        let id = i64::try_from(id)?;
+    pub async fn delete_session(&self, session: u64) -> Result<()> {
+        let id = to_sql(session)?;
 
-        self.pool
+        let result = self
+            .pool
             .write(move |w| w.transaction(|w, _| w.delete_session.execute((id,))))
-            .await??;
+            .await;
+
+        flatten(result).context(Message::DeletingSession(session))?;
 
         Ok(())
     }
@@ -376,10 +405,10 @@ impl Db {
 impl Db {
     /// Every watch of a session with its settings, by ascending id. A key this
     /// build does not know is skipped with a warning.
-    pub async fn watches(&self, session: u64) -> Result<Vec<StoredWatch>> {
-        let session = i64::try_from(session)?;
+    pub async fn watches(&self, id: u64) -> Result<Vec<StoredWatch>> {
+        let session = to_sql(id)?;
 
-        let (ids, rows) = self
+        let result = self
             .pool
             .read(move |r| {
                 let ids = r
@@ -392,7 +421,9 @@ impl Db {
                     .collect::<Result<Vec<_>, sqll::Error>>()?;
                 Ok::<_, sqll::Error>((ids, rows))
             })
-            .await??;
+            .await;
+
+        let (ids, rows) = flatten(result).context(Message::ReadingWatches(id))?;
 
         let mut out = BTreeMap::<i64, BTreeMap<ConfigKey, String>>::new();
 
@@ -423,24 +454,27 @@ impl Db {
 
     /// Create a watch in a session holding `changes`, returning its id.
     pub async fn create_watch(&self, session: u64, changes: Changes) -> Result<u64> {
-        let session = i64::try_from(session)?;
+        let session = to_sql(session)?;
 
         let id = self
             .pool
             .write(move |w| {
                 w.transaction(|w, _| {
-                    let id = w
-                        .insert_watch
-                        .bind((session,))?
-                        .first()?
-                        .ok_or_else(|| anyhow!("Inserting a watch returned no id"))?;
+                    let Some(id) = w.insert_watch.bind((session,))?.first()? else {
+                        return Ok(None);
+                    };
+
                     apply_watch(w, session, id, &changes)?;
-                    Ok::<_, anyhow::Error>(id)
+                    Ok(Some(id))
                 })
             })
-            .await??;
+            .await;
 
-        Ok(u64::try_from(id)?)
+        let id = flatten(id)
+            .context(Message::CreatingWatch)?
+            .context(Message::MissingWatchId)?;
+
+        from_sql(id)
     }
 
     /// Delete the watches `remove` of a session and create one per entry of
@@ -451,11 +485,8 @@ impl Db {
         remove: Vec<u64>,
         create: Vec<Changes>,
     ) -> Result<Vec<u64>> {
-        let session = i64::try_from(session)?;
-        let remove = remove
-            .into_iter()
-            .map(i64::try_from)
-            .collect::<Result<Vec<_>, _>>()?;
+        let session = to_sql(session)?;
+        let remove = remove.into_iter().map(to_sql).collect::<Result<Vec<_>>>()?;
 
         let ids = self
             .pool
@@ -468,33 +499,37 @@ impl Db {
                     let mut ids = Vec::with_capacity(create.len());
 
                     for changes in &create {
-                        let id = w
-                            .insert_watch
-                            .bind((session,))?
-                            .first()?
-                            .ok_or_else(|| anyhow!("Inserting a watch returned no id"))?;
+                        let Some(id) = w.insert_watch.bind((session,))?.first()? else {
+                            return Ok(None);
+                        };
+
                         apply_watch(w, session, id, changes)?;
                         ids.push(id);
                     }
 
-                    Ok::<_, anyhow::Error>(ids)
+                    Ok(Some(ids))
                 })
             })
-            .await??;
+            .await;
 
-        ids.into_iter().map(|id| Ok(u64::try_from(id)?)).collect()
+        let ids = flatten(ids)
+            .context(Message::ImportingWatches)?
+            .context(Message::MissingWatchId)?;
+
+        ids.into_iter().map(from_sql).collect()
     }
 
     /// Apply changes to watches of a session in one transaction. Watches of
     /// other sessions are left alone.
     pub async fn update_watches(&self, session: u64, updates: Vec<(u64, Changes)>) -> Result<()> {
-        let session = i64::try_from(session)?;
+        let session = to_sql(session)?;
         let updates = updates
             .into_iter()
-            .map(|(id, changes)| Ok((i64::try_from(id)?, changes)))
+            .map(|(id, changes)| Ok((to_sql(id)?, changes)))
             .collect::<Result<Vec<_>>>()?;
 
-        self.pool
+        let result = self
+            .pool
             .write(move |w| {
                 w.transaction(|w, _| {
                     for (id, changes) in &updates {
@@ -504,20 +539,20 @@ impl Db {
                     Ok::<_, sqll::Error>(())
                 })
             })
-            .await??;
+            .await;
+
+        flatten(result).context(Message::UpdatingWatches)?;
 
         Ok(())
     }
 
     /// Delete watches of a session and every setting they hold.
     pub async fn delete_watches(&self, session: u64, ids: Vec<u64>) -> Result<()> {
-        let session = i64::try_from(session)?;
-        let ids = ids
-            .into_iter()
-            .map(i64::try_from)
-            .collect::<Result<Vec<_>, _>>()?;
+        let session = to_sql(session)?;
+        let ids = ids.into_iter().map(to_sql).collect::<Result<Vec<_>>>()?;
 
-        self.pool
+        let result = self
+            .pool
             .write(move |w| {
                 w.transaction(|w, _| {
                     for id in &ids {
@@ -527,10 +562,27 @@ impl Db {
                     Ok::<_, sqll::Error>(())
                 })
             })
-            .await??;
+            .await;
+
+        flatten(result).context(Message::DeletingWatches)?;
 
         Ok(())
     }
+}
+
+/// The result of a pool task: the pool's error or the task's own.
+fn flatten<T>(result: Result<Result<T, sqll::Error>, PoolError>) -> Result<T, Source> {
+    Ok(result??)
+}
+
+/// An id as SQLite stores it.
+fn to_sql(id: u64) -> Result<i64> {
+    i64::try_from(id).context(Message::IdOutOfRange(id))
+}
+
+/// An id SQLite stored.
+fn from_sql(id: i64) -> Result<u64> {
+    u64::try_from(id).context(Message::StoredIdOutOfRange(id))
 }
 
 fn apply_watch(w: &mut Write, session: i64, id: i64, changes: &Changes) -> Result<(), sqll::Error> {
@@ -564,12 +616,12 @@ fn apply(w: &mut Write, id: i64, changes: &Changes) -> Result<(), sqll::Error> {
 /// `$XDG_DATA_HOME/ptscan/ptscan.db` falling back to `~/.local/share`.
 pub fn default_path() -> Result<PathBuf> {
     let dir = if cfg!(windows) {
-        absolute_var("LOCALAPPDATA").ok_or_else(|| anyhow!("LOCALAPPDATA is not set"))?
+        absolute_var("LOCALAPPDATA").context(Message::MissingLocalAppData)?
     } else if let Some(dir) = absolute_var("XDG_DATA_HOME") {
         dir
     } else {
         absolute_var("HOME")
-            .ok_or_else(|| anyhow!("neither XDG_DATA_HOME nor HOME is set"))?
+            .context(Message::MissingHome)?
             .join(".local")
             .join("share")
     };
@@ -593,10 +645,10 @@ fn do_migrations(c: &sqll::Connection) -> Result<()> {
 
     for id in &ids {
         let asset =
-            MigrationFiles::get(id).with_context(|| format!("Migration file not found: {id}"))?;
+            MigrationFiles::get(id).with_context(|| Message::MissingMigration(id.to_string()))?;
 
         let sql = String::from_utf8(asset.data.into_owned())
-            .with_context(|| format!("Migration {id} is not valid UTF-8"))?;
+            .with_context(|| Message::MigrationNotUtf8(id.to_string()))?;
 
         migrations.push((id.as_ref(), sql));
     }
@@ -607,7 +659,8 @@ fn do_migrations(c: &sqll::Connection) -> Result<()> {
 
     let applied = sqll::Migrations::new()
         .fresh_schema(base)
-        .run(c, migrations.iter().map(|(id, sql)| (*id, sql.as_str())))?;
+        .run(c, migrations.iter().map(|(id, sql)| (*id, sql.as_str())))
+        .context(Message::RunningMigrations)?;
 
     if applied > 0 {
         tracing::info!(applied, "Migrations applied");

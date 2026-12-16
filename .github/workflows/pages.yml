@@ -24,7 +24,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: site
+          workspaces: .
       - uses: udoprog/actions@trug
       - run: trug build -c site/Trug.toml --release --locked --public-url /ptscan/
       - run: trug check -c site/Trug.toml

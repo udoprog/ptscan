@@ -1,6 +1,6 @@
 [workspace]
-resolver = "1"
-members = ["crates/*"]
+resolver = "3"
+members = ["crates/*", "site"]
 
 [profile.dev]
 panic = "abort"

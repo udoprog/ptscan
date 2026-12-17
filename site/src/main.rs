@@ -13,13 +13,26 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use yew::prelude::*;
 
-use sockel::{Cluster, Gap, Justify};
+use sockel::{BrandLogo, Cluster, Gap, Justify};
 
 use route::Route;
 
 const GITHUB: &str = "https://github.com/udoprog/ptscan";
 
 const ICON: &str = include_str!("../favicon.svg");
+
+/// The content of a link to the repository.
+fn github_label() -> Html {
+    let black = class::Icon::GitHubInvertocatBlack.url();
+    let white = class::Icon::GitHubInvertocatWhite.url();
+
+    html! {
+        <>
+            <BrandLogo src={black} dark={white} alt="" />
+            { " GitHub" }
+        </>
+    }
+}
 
 fn current_route() -> Route {
     let hash = web_sys::window()
@@ -104,7 +117,7 @@ fn App() -> Html {
                         <a href="#/manual/" class={class::BAR_LINK}
                             aria-current={in_manual.then_some("page")}>{ "Manual" }</a>
                         <a href="#install" class={class::BAR_LINK}>{ "Install" }</a>
-                        <a href={GITHUB} class={class::BAR_LINK}>{ "GitHub" }</a>
+                        <a href={GITHUB} class={class::BAR_LINK}>{ github_label() }</a>
                     </Cluster>
                 </Cluster>
             </header>
@@ -112,7 +125,7 @@ fn App() -> Html {
             <footer class={class::FOOTER}>
                 <Cluster gap={Gap::Loose} justify={Justify::Center} class={class::FRAME}>
                     <a href="#/manual/">{ "Manual" }</a>
-                    <a href={GITHUB}>{ "GitHub" }</a>
+                    <a href={GITHUB}>{ github_label() }</a>
                     <a href={format!("{GITHUB}/releases")}>{ "Releases" }</a>
                     <span>{ "MIT or Apache-2.0" }</span>
                 </Cluster>

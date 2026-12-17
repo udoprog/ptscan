@@ -119,3 +119,24 @@ pub const TINT: &str = "site-tint";
 
 /// `.site-title`
 pub const TITLE: &str = "site-title";
+
+// trug module `trug-icons`
+/// The project's icons, each a file in `dist`: render one as an element whose
+/// `--icon` custom property is `url(<url>)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Icon {
+    /// `pkg:sockel/brands/github/GitHub_Invertocat_Black.svg`
+    GitHubInvertocatBlack,
+    /// `pkg:sockel/brands/github/GitHub_Invertocat_White.svg`
+    GitHubInvertocatWhite,
+}
+
+impl Icon {
+    /// The icon's URL, relative to the app's public URL.
+    pub(crate) const fn url(self) -> &'static str {
+        match self {
+            Self::GitHubInvertocatBlack => "icons/GitHub_Invertocat_Black-693d7abe6f899646.svg",
+            Self::GitHubInvertocatWhite => "icons/GitHub_Invertocat_White-ccd84c89b1056345.svg",
+        }
+    }
+}

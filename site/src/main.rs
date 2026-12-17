@@ -23,8 +23,8 @@ const ICON: &str = include_str!("../favicon.svg");
 
 /// The content of a link to the repository.
 fn github_label() -> Html {
-    let black = class::Icon::GitHubInvertocatBlack.url();
-    let white = class::Icon::GitHubInvertocatWhite.url();
+    let black = class::Icon::GithubInvertocatBlack.url();
+    let white = class::Icon::GithubInvertocatWhite.url();
 
     html! {
         <>

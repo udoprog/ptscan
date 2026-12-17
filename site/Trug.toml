@@ -24,6 +24,6 @@ config = { source = "manual", blob = "https://github.com/udoprog/ptscan/blob/mai
 
 [[module]]
 package = "trug-icons"
-version = "0.2.1"
-read = ["icons/*.svg", "pkg:sockel/brands/github/*.svg"]
-config = { sets = { "sockel:github" = ["GitHub_Invertocat_Black", "GitHub_Invertocat_White"] } }
+version = "0.2.2"
+read = ["pkg:sockel/brands/github/*.svg"]
+config = { sets = { "sockel:github" = ["github-invertocat-black", "github-invertocat-white"] } }

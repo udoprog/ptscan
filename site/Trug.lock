@@ -418,9 +418,9 @@ dependencies = [
 
 [[package]]
 name = "trug-icons"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0998b71e84e5e95c9fd969ebe8a4eb7adf2bb7266861dd31dc0d3076f30b461"
+checksum = "9bb3d8bd52d7c0b9afa759094d0c539ccc2f641df916b7861bf002c78d4ed4a0"
 dependencies = [
  "musli",
  "sha2",

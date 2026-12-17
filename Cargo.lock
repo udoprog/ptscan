@@ -1866,7 +1866,7 @@ name = "ptscan-site"
 version = "0.0.0"
 dependencies = [
  "gloo-timers 0.4.1",
- "sockel 0.26.0",
+ "sockel",
  "trug-include",
  "trug-manual",
  "wasm-bindgen",
@@ -2463,18 +2463,6 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
-
-[[package]]
-name = "sockel"
-version = "0.23.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b7e85798bcc2753f4c46559cf56ef389da56ff028ed7e22cb06c93a3c0f78bc"
-dependencies = [
- "js-sys",
- "wasm-bindgen",
- "web-sys",
- "yew",
-]
 
 [[package]]
 name = "sockel"
@@ -3115,7 +3103,7 @@ dependencies = [
  "gloo-timers 0.4.1",
  "js-sys",
  "musli-web",
- "sockel 0.23.1",
+ "sockel",
  "wasm-bindgen",
  "web-sys",
  "yew",

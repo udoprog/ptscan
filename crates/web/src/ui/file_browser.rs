@@ -101,13 +101,18 @@ fn listing(response: api::ListDirectoryResponse, name: Option<String>) -> Result
     let entries = response
         .entries
         .into_iter()
-        .map(|entry| ListingEntry {
-            name: entry.name,
-            kind: match entry.kind {
+        .map(|entry| {
+            let kind = match entry.kind {
                 api::EntryKind::Directory => EntryKind::Directory,
                 api::EntryKind::File => EntryKind::File,
-            },
-            size: entry.size,
+            };
+
+            let listed = ListingEntry::new(entry.name, kind);
+
+            match entry.size {
+                Some(size) => listed.size(size),
+                None => listed,
+            }
         })
         .collect();
 
@@ -125,15 +130,19 @@ fn listing(response: api::ListDirectoryResponse, name: Option<String>) -> Result
         })
         .collect();
 
-    Ok(Listing {
-        path: response.path,
-        parent: response.parent,
-        separator: response.separator,
-        entries,
-        file: response.file.or(name),
-        places,
-        notice: None,
-    })
+    let mut listing = Listing::new(response.path, response.separator)
+        .entries(entries)
+        .places(places);
+
+    if let Some(parent) = response.parent {
+        listing = listing.parent(parent);
+    }
+
+    if let Some(file) = response.file.or(name) {
+        listing = listing.file(file);
+    }
+
+    Ok(listing)
 }
 
 pub(crate) fn file_name(path: &str) -> &str {
